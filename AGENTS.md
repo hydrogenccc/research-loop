@@ -1,0 +1,23 @@
+# Research Loop Lab
+
+Build a research workflow that connects a research question to traceable evidence, falsifiable hypotheses, a runnable experiment, analysis, and a recorded decision. Product details and architecture choices live in `docs/`.
+
+## Current implementation
+
+- `src/research_loop/campaign.py` defines the small set of campaign stages and artifact value object.
+- `src/research_loop/journal.py` stores campaigns and append-only JSON artifacts in SQLite.
+- `src/research_loop/server.py` serves the local browser workbench and journal API.
+- `web/index.html`, `web/styles.css`, and `web/app.js` implement the dependency-free research workspace.
+- `experiments/isac_active_ris/` records the current paper-linked demonstration boundary.
+- Run the local UI with `uv run --python 3.11 --with-editable . research-loop-web`.
+- The journal is local demo infrastructure. Do not describe its preparation check as environment detection or a scientific experiment.
+
+Keep browser changes within the existing visual language: white work area, pale gray selected or grouped surfaces, restrained blue links, system fonts, and no decorative gradients or card shadows. Keep each research artifact visible and editable. Use DOM text APIs for user-provided content.
+
+- Keep product work in this repository. Do not import company or unrelated business scenarios.
+- Inspect existing code and data before adding a framework. Prefer explicit, small modules with current callers.
+- Keep source papers, private datasets, credentials, model responses, and runtime databases outside Git unless their license and intended distribution are verified.
+- Distinguish observed evidence, model interpretation, deterministic calculation, and human decision.
+- Do not claim a paper was reproduced unless its method, inputs, conditions, and reported outputs were checked against the source.
+- Avoid speculative abstractions, generic registries, retries, and silent fallbacks. Surface failures where they occur.
+- Use primary sources for framework and research claims. Record publication date, license, and verification status for datasets.
