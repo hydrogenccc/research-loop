@@ -65,7 +65,7 @@ def build(root):
         """对照票据检查报销草稿。
 
         material 是票据和制度的 JSON 文件。draft 含 lines 和 total，每行有 category、amount、
-        evidence（票据 id 数组），少报时加 note。看不清的金额不要猜。
+        evidence（票据 id 数组）。看不清的金额不要猜。少报要由本人写进材料，草稿里的理由不算。
         """
         try:
             case = json.loads(inside(root, material).read_text(encoding="utf-8"))
