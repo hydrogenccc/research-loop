@@ -1,21 +1,19 @@
-"""把两种验收做成 MCP 工具，供编程智能体调用。
+"""把结论检查做成 MCP 工具，供编程智能体调用。
 
-只有检查，没有批准和写入。原始记录和票据由程序从 root 文件夹读取，不接受智能体转述。
+只读。原始记录由程序从 root 文件夹读取，不接受智能体转述。
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 from typing import Any
 
 from research_loop.check import CheckError, check
 from research_loop.check_report import as_dict
-from research_loop.expense import ExpenseError, review
 
-INSTRUCTIONS = ("写出“A 比 B 好”或提交报销草稿之前先用这里的工具检查。结果不是“成立”或“可交人工复核”时，"
-                "如实转述原因，不要改写成肯定的结论。批准和提交只能由人完成。")
+INSTRUCTIONS = ("写出“A 比 B 好”之前先用这里的工具检查。结果不是“成立”时，如实转述原因，"
+                "不要改写成肯定的结论。")
 
 
 def inside(root, name):
@@ -60,26 +58,11 @@ def build(root):
             item["run_count"] = len(item.pop("runs"))
         return result
 
-    @server.tool(annotations=read_only)
-    def check_expense_draft(material: str, draft: dict[str, Any]) -> dict[str, Any]:
-        """对照票据检查报销草稿。
-
-        material 是票据和制度的 JSON 文件。draft 含 lines 和 total，每行有 category、amount、
-        evidence（票据 id 数组）。看不清的金额不要猜。少报要由本人写进材料，草稿里的理由不算。
-        """
-        try:
-            case = json.loads(inside(root, material).read_text(encoding="utf-8"))
-            if not isinstance(case, dict):
-                raise ExpenseError("票据文件必须是 JSON 对象")
-            return review(case | {"draft": draft})
-        except (ExpenseError, ValueError, OSError) as error:
-            raise ToolError(str(error)) from error
-
     return server
 
 
 def main():
-    parser = argparse.ArgumentParser(description="以 MCP 工具提供实验结论和报销草稿的检查")
+    parser = argparse.ArgumentParser(description="以 MCP 工具提供实验结论的检查")
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="允许读取的文件夹")
     args = parser.parse_args()
     if not args.root.is_dir():

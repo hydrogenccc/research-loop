@@ -2,12 +2,7 @@
 
 智能体交活之前的验收：**它说完成了，原始证据同意吗？**
 
-| 场景 | 智能体交出的东西 | 对照什么 | 最好的结果 |
-|---|---|---|---|
-| 实验结论 | “A 比 B 好” | 每次运行的记录、训练日志 | 成立 |
-| 差旅报销 | 报销草稿 | 票据、制度 | 可交人工复核 |
-
-两边用同样的做法：原始证据由程序读取，规则是确定性的，检查时不调用模型；证据不够就停下，批准和写入只能由人完成。可以用命令行，也可以作为 [MCP 工具](#接到智能体上)。
+检查“A 比 B 好”有没有足够的实验证据。原始记录由程序读取，规则是确定性的，检查时不调用模型。可以用命令行，也可以作为 [MCP 工具](#接到智能体上)。
 
 ## 检查实验结论
 
@@ -53,26 +48,6 @@ JSON 里的 `config`、`params`、`metrics`、`results`、`summary` 会自动展
 
 `loss` 这类指标加 `--lower-is-better`；接入其他程序用 `--json`。退出码：0 成立且没有问题，1 有问题，2 输入需要修改。
 
-## 检查报销草稿
-
-```bash
-uv run --locked research-loop-expense check examples/expense_demo/claim.json
-```
-
-单据、人名和制度都是编的。这份草稿总额对得上，但同一张发票报了两次，还给看不清的票据填了数字。
-
-完整流程是：起草 → 验收 → 按问题返工，最多两次 → 停下等人 → 写入模拟系统。
-
-```bash
-uv run --locked research-loop-expense prepare <文件>            # 加 --model deepseek 由模型起草
-uv run --locked research-loop-expense submit <运行编号> --approver <姓名>
-```
-
-- 缺材料、超标准时直接停下，不让模型反复改到通过。
-- 批准绑定当时的内容，票据或草稿改一个字就要重新批准。
-- 同一张报销单只写入一次，写入后断线再重试也不会重复。
-- 写入的是本地模拟系统。接真实系统前还需要登录和审批权限，现在的批准人姓名没有验证身份。
-
 ## 接到智能体上
 
 ```bash
@@ -81,10 +56,9 @@ claude mcp add evidence-check -- uv run --project "$PWD" --locked --extra mcp \
   research-loop-mcp --root <允许读取的文件夹>
 ```
 
-提供 `check_experiment_claim` 和 `check_expense_draft` 两个只读工具。批准和写入没有做成工具；智能体只能交草稿，票据由程序自己从文件里读。
+提供只读工具 `check_experiment_claim`。记录由程序自己从文件里读，不接受智能体转述。
 
-不用 MCP 时，
-可以把下面这段放进实验仓库的 `AGENTS.md` 或 `CLAUDE.md`：
+不用 MCP 时，可以把下面这段放进实验仓库的 `AGENTS.md` 或 `CLAUDE.md`：
 
 ```text
 写“A 比 B 好”之前，先运行：
@@ -98,13 +72,12 @@ research-loop check <结果文件> --claim "A > B" --metric <指标> --reported 
 ```bash
 uv run --locked python -m unittest discover -s tests
 uv run --locked python evaluation/run_eval.py
-uv run --locked python evaluation/expense_eval.py
 uv run --locked python evaluation/replication.py   # 需要联网下载数据
 ```
 
 [可重复性检验](evaluation/REPLICATION.md)用公开的真实记录：先用 5 个种子下结论，再用另外 5 个种子验证。只比平均值时，没能重复的结论有 63 条，工具拦下 62 条；它一共拦下 364 条，其中多数方向没错，只是证据还不够。这部分起作用的是显著性检验，不是本项目独有的能力。
 
-[埋入问题的评测](evaluation/RESULTS.md)用真实训练的分数加人为埋入的问题，共 30 个案例。它说明规则按设计工作，不代表在真实项目里的检出率；[报销评测](evaluation/EXPENSE.md)也是这样。数据泄漏、预算不公平、悄悄删掉种子这三个案例都没查出来。用 `evaluation/build_cases.py` 可以重新生成案例。
+[埋入问题的评测](evaluation/RESULTS.md)用真实训练的分数加人为埋入的问题，共 30 个案例。它说明规则按设计工作，不代表在真实项目里的检出率。数据泄漏、预算不公平、悄悄删掉种子这三个案例都没查出来。用 `evaluation/build_cases.py` 可以重新生成案例。
 
 ## 早期的研究工作台
 

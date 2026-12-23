@@ -4,7 +4,7 @@ Build a research workflow that connects a research question to traceable evidenc
 
 ## Current direction
 
-产品主线是 `research-loop check`：判断实验记录是否支持“A 比 B 好”。`check.py` 读取记录并判定，`check_report.py` 输出文字、JSON 和 HTML。两者只用标准库，不联网、不调用模型。第二个场景是差旅报销：`expense.py` 验收草稿，`expense_agent.py` 管起草、返工、批准和写入，`mcp_server.py` 把两种检查做成只读工具。批准和写入不得做成智能体能调用的工具。新增检查项时要同时补能触发和不能触发它的测试，并更新报告里的“没有检查”。理由和取舍见 `docs/decisions/0004-claim-check.md` 和 `0005-agent-acceptance.md`。下面的工作台和两个内置实验只作测试样例，不再扩展。`decision` 记录只能由人写入。
+产品主线是 `research-loop check`：判断实验记录是否支持“A 比 B 好”。`check.py` 读取记录并判定，`check_report.py` 输出文字、JSON 和 HTML。两者只用标准库，不联网、不调用模型。`mcp_server.py` 把检查做成只读工具。新增检查项时要同时补能触发和不能触发它的测试，并更新报告里的“没有检查”。理由和取舍见 `docs/decisions/0004-claim-check.md`。下面的工作台和两个内置实验只作测试样例，不再扩展。`decision` 记录只能由人写入。
 
 ## Current implementation
 
@@ -19,7 +19,7 @@ Build a research workflow that connects a research question to traceable evidenc
 
 Keep browser changes within the existing visual language: white work area, pale gray selected or grouped surfaces, restrained blue links, system fonts, and no decorative gradients or card shadows. Keep each research artifact visible and editable. Use DOM text APIs for user-provided content.
 
-- Keep product work in this repository. The expense scenario uses only synthetic documents and policy. Never import company code, documents, field mappings, or credentials.
+- Keep this repository about research. Do not add unrelated business scenarios, and never import company code or documents.
 - Inspect existing code and data before adding a framework. Prefer explicit, small modules with current callers.
 - Keep source papers, private datasets, credentials, model responses, and runtime databases outside Git unless their license and intended distribution are verified.
 - Distinguish observed evidence, model interpretation, deterministic calculation, and human decision.
