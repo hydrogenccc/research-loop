@@ -4,6 +4,8 @@ Build a research workflow that connects a research question to traceable evidenc
 
 ## Current implementation
 
+先读 `docs/ARCHITECTURE.zh-CN.md`。`autonomous.py` 编排限两轮闭环，`literature.py` 检索并记录逐段证据，`agent.py` 提供反变量实验，`karate.py` 核对论文图 4，`record.py` 维护追加链。修改实验时用简短中文解释编号转换、评分口径和研究假设。用 `uv run --locked python -m unittest discover -s tests` 检查结果。
+
 - `src/research_loop/campaign.py` defines the small set of campaign stages and artifact value object.
 - `src/research_loop/journal.py` stores campaigns and append-only JSON artifacts in SQLite.
 - `src/research_loop/server.py` serves the local browser workbench and journal API.
