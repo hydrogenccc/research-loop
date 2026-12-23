@@ -32,11 +32,11 @@ def _tone(verdict):
     return {HOLDS: "good", REFUTED: "bad"}.get(verdict, "warn")
 
 
-def _gap(item, better):
+def _gap(item, better, level):
     if item.diff is None:
         return "运行次数不足，没有计算区间"
     way = "配对" if item.paired else "不配对"
-    return (f"{better} 的优势 {item.diff:+.4g}，95% 区间 {item.low:+.4g} 至 {item.high:+.4g}"
+    return (f"{better} 的优势 {item.diff:+.4g}，{level:g}% 区间 {item.low:+.4g} 至 {item.high:+.4g}"
             f"（{way}，{item.n_a} 对 {item.n_b} 次）")
 
 
@@ -49,7 +49,7 @@ def as_text(report):
         lines.append("")
         if item.dataset:
             lines.append(f"[{item.dataset}] {item.verdict}")
-        lines += [item.reason, _gap(item, report.better)]
+        lines += [item.reason, _gap(item, report.better, report.level)]
         lines += [f"  注意：{note}" for note in item.notes]
         lines += [f"  下一步：{step}" for step in item.next_steps]
     if report.problems:
@@ -60,7 +60,7 @@ def as_text(report):
 
 
 def as_dict(report):
-    return asdict(report) | {"clean": report.clean, "summary": report.summary, "not_checked": NOT_CHECKED}
+    return asdict(report) | {"clean": report.clean, "level": report.level, "summary": report.summary, "not_checked": NOT_CHECKED}
 
 
 def _chart(report, item):
@@ -114,7 +114,7 @@ def as_html(report, created):
         notes = f"<p><strong>需要留意</strong></p>{_bullets(item.notes)}" if item.notes else ""
         sections.append(
             f"<section>{title}<p>{escape(item.reason)}</p>"
-            f'<p class="muted">{escape(_gap(item, report.better))}</p>{_chart(report, item)}'
+            f'<p class="muted">{escape(_gap(item, report.better, report.level))}</p>{_chart(report, item)}'
             f"{steps}{notes}<details><summary>查看 {len(item.runs)} 条原始记录</summary>"
             '<div class="scroll"><table><tr><th>方法</th><th>种子</th><th>结果</th><th>位置</th></tr>'
             f"{rows}</table></div></details></section>")

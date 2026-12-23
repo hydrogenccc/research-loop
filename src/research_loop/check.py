@@ -76,10 +76,16 @@ class Report:
     problems: list[str]
     notes: list[str]
     files: list[dict]
+    looks: int = 1
 
     @property
     def clean(self):
         return self.verdict == HOLDS and not self.problems
+
+    @property
+    def level(self):
+        """区间的置信水平，比如 95 或 98.75。"""
+        return round(100 - 5 / self.looks, 2)
 
     @property
     def summary(self):
@@ -262,8 +268,11 @@ def t_quantile(p, df):
     return (low + high) / 2
 
 
-def interval(a, b, paired):
-    """返回 A-B 的均值和 95% 区间。配对用差值，否则用 Welch。"""
+def interval(a, b, paired, looks=1):
+    """返回 A-B 的均值和区间。配对用差值，否则用 Welch。
+
+    看一次用 95% 区间；计划看 looks 次时，每次把允许的错误率分成 looks 份。
+    """
     if paired:
         diffs = [x - y for x, y in zip(a, b)]
         center, error, df = mean(diffs), stdev(diffs) / math.sqrt(len(diffs)), len(diffs) - 1
@@ -272,7 +281,7 @@ def interval(a, b, paired):
         center, error = mean(a) - mean(b), math.sqrt(va + vb)
         df = ((va + vb) ** 2 / (va ** 2 / (len(a) - 1) + vb ** 2 / (len(b) - 1))
               if va + vb else len(a) + len(b) - 2)
-    margin = t_quantile(0.975, df) * error
+    margin = t_quantile(1 - 0.025 / looks, df) * error
     return center, center - margin, center + margin
 
 
@@ -346,16 +355,16 @@ def _align(a, b, seeded):
     return list(a.values()), list(b.values()), False
 
 
-def judge(a, b, paired):
+def judge(a, b, paired, looks=1):
     if min(len(a), len(b)) < MIN_SEEDS:
         return UNCLEAR, None
-    result = interval(a, b, paired)
+    result = interval(a, b, paired, looks)
     if result[1] > 0:
         return HOLDS, result
     return (REFUTED if result[2] < 0 else UNCLEAR), result
 
 
-def stress(cells_a, cells_b, sign, seeded):
+def stress(cells_a, cells_b, sign, seeded, looks=1):
     """对 A 最不利的口径：失败的运行和同种子重复运行都往不利于 A 的方向取值。"""
     valid = [sign * r.value for cell in (*cells_a.values(), *cells_b.values())
              for r in cell if r.value is not None]
@@ -364,10 +373,10 @@ def stress(cells_a, cells_b, sign, seeded):
         return {key: choose([sign * r.value for r in cell if r.value is not None] or valid)
                 for key, cell in cells.items()}
 
-    return judge(*_align(fill(cells_a, min), fill(cells_b, max), seeded))[0]
+    return judge(*_align(fill(cells_a, min), fill(cells_b, max), seeded), looks)[0]
 
 
-def compare(runs, better, worse, dataset, sign):
+def compare(runs, better, worse, dataset, sign, looks=1):
     chosen = [r for r in runs if r.dataset == dataset and r.method in (better, worse)]
     cells = {m: _cells([r for r in chosen if r.method == m]) for m in (better, worse)}
     seeded = all(r.seed is not None for r in chosen)
@@ -375,7 +384,7 @@ def compare(runs, better, worse, dataset, sign):
                   for key, cell in cells[m].items() if any(r.value is not None for r in cell)}
               for m in cells}
     a, b, paired = _align(values[better], values[worse], seeded)
-    verdict, result = judge(a, b, paired)
+    verdict, result = judge(a, b, paired, looks)
     out = Comparison(dataset, verdict, "", n_a=len(a), n_b=len(b), paired=paired, runs=chosen)
     if result:
         out.diff, out.low, out.high = result
@@ -430,7 +439,8 @@ def compare(runs, better, worse, dataset, sign):
     else:
         out.notes.append("部分记录没有种子，按互相独立的运行处理。")
 
-    if out.verdict == HOLDS and stress(cells[better], cells[worse], sign, seeded) != HOLDS:
+    if out.verdict == HOLDS and stress(
+            cells[better], cells[worse], sign, seeded, looks) != HOLDS:
         out.verdict = UNCLEAR
         out.reason = (f"只看成功的运行，{better} 更好；但把失败或重复的运行按最不利情况计入，"
                       "结论就站不住了。")
@@ -479,7 +489,9 @@ def _filter(runs, where):
 
 
 def check(root, claim, metric, lower_is_better=False, dataset=None, reported=None, where=None,
-          columns=None, logs=None):
+          columns=None, logs=None, looks=1):
+    if isinstance(looks, bool) or not isinstance(looks, int) or looks < 1:
+        raise CheckError("查看次数必须是正整数")
     runs, files, notes = load(root, metric, columns)
     if where:
         runs = _filter(runs, where)
@@ -508,7 +520,7 @@ def check(root, claim, metric, lower_is_better=False, dataset=None, reported=Non
             raise CheckError(f"{method} 的每个种子都包含几种配置，不能混在一起平均。{options}。"
                              f"请选定一种再检查，例如 {example}")
     sign = -1 if lower_is_better else 1
-    comparisons = [compare(runs, better, worse, name, sign) for name in datasets]
+    comparisons = [compare(runs, better, worse, name, sign, looks) for name in datasets]
     comparisons.sort(key=lambda c: (REFUTED, UNCLEAR, HOLDS).index(c.verdict))
     verdicts = {c.verdict for c in comparisons}
     verdict = REFUTED if REFUTED in verdicts else UNCLEAR if UNCLEAR in verdicts else HOLDS
@@ -529,4 +541,4 @@ def check(root, claim, metric, lower_is_better=False, dataset=None, reported=Non
         tail = f" 等 {len(others)} 个" if len(others) > 5 else ""
         notes.append("记录里还有未参与这次对比的方法：" + "、".join(others[:5]) + tail)
     return Report(claim, better, worse, metric, lower_is_better, verdict, comparisons,
-                  problems, notes, files)
+                  problems, notes, files, looks)

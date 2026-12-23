@@ -2,14 +2,48 @@
 
 智能体交活之前的验收：**它说完成了，原始证据同意吗？**
 
-检查“A 比 B 好”有没有足够的实验证据。原始记录由程序读取，规则是确定性的，检查时不调用模型。可以用命令行，也可以作为 [MCP 工具](#接到智能体上)。
-
-## 检查实验结论
+把“A 比 B 好”的想法跑成一个站得住的结论：先登记计划，再分批跑实验，证据够了就停，不够就如实说不够，最后由人确认。
 
 需要 Python 3.11 以上和 [uv](https://docs.astral.sh/uv/)，在仓库根目录运行：
 
 ```bash
 uv sync --locked
+uv run --locked research-loop run examples/study_demo/plan.json   # 真的训练 20 次，约一秒
+uv run --locked research-loop-desk                                # 在页面里看过程、确认结论
+```
+
+## 跑一项研究
+
+把示例计划里的命令换成你自己的训练命令：
+
+```json
+{
+  "question": "带动量的 SGD 是否更准？",
+  "claim": "momentum > sgd",
+  "metric": "accuracy",
+  "lower_is_better": false,
+  "command": ["python3", "train.py", "--method", "{method}", "--seed", "{seed}"],
+  "first_seeds": 5,
+  "max_seeds": 30,
+  "timeout": 600
+}
+```
+
+命令在计划所在的文件夹里运行，**没有隔离**，只运行你信得过的计划。训练程序最后一行输出 JSON，例如 `{"accuracy": 0.91}`。
+
+- **什么时候看结果是先定好的**：默认在 5、10、20、30 个种子时。边加种子边看、显著就停，会把假结论从 2.5% 推高到 12.3%（[模拟](evaluation/STOPPING.md)）。
+- **失败的运行会留下**：不重跑、不换种子，按最不利情况计入，结论里写明次数。
+- **中断后可以接着跑**：`research-loop resume <编号>`，跑过的不重跑。编号用 `research-loop studies` 查。
+- **结论可以让模型写**：加 `--model deepseek`。态度和数字都要对得上检查结果，三稿不对就改用固定句式。检查结果会发给 DeepSeek，代码和数据不会。
+- **只有人能采用结论**：在页面里，或用 `research-loop decide`。
+
+让模型写结论前，复制 `.env.example` 为 `.env` 填好，再运行 `export RESEARCH_MODEL_ENV="$PWD/.env"`。
+
+## 检查已有的结果
+
+实验已经跑完时，直接检查记录。原始记录由程序读取，规则是确定的，不调用模型。
+
+```bash
 uv run --locked research-loop check examples/check_demo/runs.csv \
   --claim "new > base" --metric accuracy \
   --reported new=0.885 --html report.html
@@ -24,8 +58,8 @@ uv run --locked research-loop check examples/check_demo/runs.csv \
 - **只报最好的一次**：用 `--reported 方法=数字` 核对你写进报告的数字。
 - **种子没生效**：多次运行结果完全一样时会提醒。
 - **配置混在一起**：同一种子下有几种配置时会停下来，请你用 `--where 字段=取值` 选定一种。
+- **中途看过几次**：加种子时看过结果，就用 `--looks 次数` 如实填写，标准会相应变严。
 - **预算不一样**：两个方法的 `epochs`、`steps` 这类字段不同时会指出来。
-
 - **跑过却没上报**：用 `--logs 日志文件夹` 对照，找出有日志、但不在结果表里的运行。文件名或开头要写明方法名和种子，如 `new_seed3.log`。
 
 **还没有检查**：数据泄漏、没留下日志的运行、指标算得对不对、多次挑选数据集或指标。预算差异只有写在记录里才看得到。“成立”只表示通过了上面几项。
@@ -72,12 +106,16 @@ research-loop check <结果文件> --claim "A > B" --metric <指标> --reported 
 ```bash
 uv run --locked python -m unittest discover -s tests
 uv run --locked python evaluation/run_eval.py
+uv run --locked python evaluation/stopping.py
 uv run --locked python evaluation/replication.py   # 需要联网下载数据
+uv run --locked python evaluation/writing_eval.py   # 需要 DeepSeek，收费
 ```
 
 [可重复性检验](evaluation/REPLICATION.md)用公开的真实记录：先用 5 个种子下结论，再用另外 5 个种子验证。只比平均值时，没能重复的结论有 63 条，工具拦下 62 条；它一共拦下 364 条，其中多数方向没错，只是证据还不够。这部分起作用的是显著性检验，不是本项目独有的能力。
 
 [埋入问题的评测](evaluation/RESULTS.md)用真实训练的分数加人为埋入的问题，共 30 个案例。它说明规则按设计工作，不代表在真实项目里的检出率。数据泄漏、预算不公平、悄悄删掉种子这三个案例都没查出来。用 `evaluation/build_cases.py` 可以重新生成案例。
+
+写结论的评测用真实模型写了 30 份（结果是模拟的），逐稿记录在 `evaluation/writing_runs.json`。常见的错是漏写失败的运行，改稿后都补上了。样本很小，只能说明核对有用，不能说明模型写得有多准。
 
 ## 早期的研究工作台
 

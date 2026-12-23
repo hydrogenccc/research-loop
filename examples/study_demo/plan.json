@@ -1,0 +1,9 @@
+{
+  "question": "学习率很小、只训练两轮时，带动量的 SGD 是否比不带动量的更准？",
+  "claim": "momentum > sgd",
+  "metric": "accuracy",
+  "command": ["python3", "train.py", "--method", "{method}", "--seed", "{seed}"],
+  "first_seeds": 5,
+  "max_seeds": 30,
+  "timeout": 60
+}

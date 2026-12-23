@@ -13,6 +13,7 @@ from research_loop.campaign import Artifact, Stage
 from research_loop.check import CheckError, check
 from research_loop.check_report import as_dict, as_html, as_text
 from research_loop.journal import Journal
+from research_loop.study_cli import add_commands, handle
 
 
 COLUMNS = {"method": "方法", "seed": "种子", "dataset": "数据集", "status": "状态"}
@@ -35,7 +36,7 @@ def run_check(args) -> int:
                        args.dataset, _pairs(args.reported, "--reported", "方法=数字"),
                        _pairs(args.where, "--where", "字段=取值"),
                        {kind: getattr(args, f"{kind}_col") for kind in COLUMNS
-                        if getattr(args, f"{kind}_col")}, args.logs)
+                        if getattr(args, f"{kind}_col")}, args.logs, args.looks)
     except CheckError as error:
         print(f"无法检查：{error}", file=sys.stderr)
         return 2
@@ -69,10 +70,14 @@ def main() -> None:
                          help="只看某种配置的记录，可以写多次")
     for kind, label in COLUMNS.items():
         checker.add_argument(f"--{kind}-col", metavar="列名", help=f"{label}在哪一列，默认自动识别")
+    checker.add_argument("--looks", type=int, default=1, metavar="次数",
+                         help="边加种子边看结果时，总共打算看几次；次数越多标准越严")
     checker.add_argument("--logs", type=Path,
                          help="训练日志文件夹，用来找出跑过但没写进结果表的运行")
     checker.add_argument("--html", type=Path, help="另存一页 HTML 报告")
     checker.add_argument("--json", action="store_true", help="输出 JSON，方便接入其他程序")
+
+    add_commands(commands)
 
     create = commands.add_parser("create")
     create.add_argument("title")
@@ -91,6 +96,9 @@ def main() -> None:
     if args.command == "check":
         sys.exit(run_check(args))
     journal = Journal(args.db)
+    code = handle(args, journal)
+    if code is not None:
+        sys.exit(code)
 
     if args.command == "create":
         campaign_id = str(uuid4())

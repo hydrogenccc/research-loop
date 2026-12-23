@@ -4,7 +4,7 @@ Build a research workflow that connects a research question to traceable evidenc
 
 ## Current direction
 
-产品主线是 `research-loop check`：判断实验记录是否支持“A 比 B 好”。`check.py` 读取记录并判定，`check_report.py` 输出文字、JSON 和 HTML。两者只用标准库，不联网、不调用模型。`mcp_server.py` 把检查做成只读工具。新增检查项时要同时补能触发和不能触发它的测试，并更新报告里的“没有检查”。理由和取舍见 `docs/decisions/0004-claim-check.md`。下面的工作台和两个内置实验只作测试样例，不再扩展。`decision` 记录只能由人写入。
+产品主线是把“A 比 B 好”跑成站得住的结论。`study.py` 登记计划、分批运行、写结论并等人确认，`study_cli.py` 是命令行，`desk.py` 和 `web/desk.html` 是工作台。判断规则都在 `check.py`，`check_report.py` 输出报告，两者只用标准库、不联网、不调用模型。`mcp_server.py` 把检查做成只读工具。跑什么、何时停、结论是什么由程序决定，模型只写文字。改动查看次数或停止规则时要重跑 `evaluation/stopping.py`。新增检查项时要同时补能触发和不能触发它的测试，并更新报告里的“没有检查”。理由和取舍见 `docs/decisions/0004-claim-check.md` 和 `0005-study-loop.md`。下面的旧工作台（`server.py`）和两个内置实验只作测试样例，不再扩展。`decision` 记录只能由人写入。
 
 ## Current implementation
 

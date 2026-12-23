@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research Loop Lab</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f6f4;--card:#fff;--ink:#1c1c1a;--muted:#6a6a65;--line:#deded9;--accent:#1f5fbf;--ok:#1b7444;--warn:#925600;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#181817;--card:#222220;--ink:#eeeeea;--muted:#a3a39c;--line:#3a3a37;--accent:#8ab4f8;--ok:#7bd3a0;--warn:#f0b866;--bad:#ff9c92}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+header{display:flex;gap:4px 20px;align-items:baseline;flex-wrap:wrap;padding:14px 24px 0;border-bottom:1px solid var(--line);background:var(--card)}
+nav{display:flex;gap:4px}
+nav button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:8px 12px;color:var(--muted)}
+nav button[aria-selected=true]{color:var(--ink);border-color:var(--accent);font-weight:600}
+main{max-width:1160px;margin:0 auto;padding:24px}
+h1{font-size:21px;line-height:1.35;margin:0 0 6px}h2{font-size:15px;margin:24px 0 8px}p{margin:4px 0 12px}
+.muted{color:var(--muted)}.small{font-size:13px}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px}
+button,input,select{font:inherit;color:inherit}
+button{border:1px solid var(--line);background:var(--card);border-radius:7px;padding:7px 14px;cursor:pointer}
+button.main{background:var(--accent);border-color:var(--accent);color:var(--card)}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input,select{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg)}
+label{display:block;font-size:13px;color:var(--muted)}label>input,label>select{margin-top:3px;color:var(--ink);font-size:15px}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:12px 0}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.split{display:grid;grid-template-columns:270px minmax(0,1fr);gap:20px;align-items:start}
+.list{display:grid;gap:4px}.list button{width:100%;text-align:left;border-color:transparent;background:none;padding:9px 12px}
+.list button[aria-current=true]{background:var(--card);border-color:var(--line)}.list b{display:block;font-weight:600}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}
+th{font-size:13px;font-weight:500;color:var(--muted)}th,td{text-align:left;padding:7px 12px 7px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.text{font-size:17px;line-height:1.7;max-width:42em}
+code,pre{font:13px/1.5 ui-monospace,Menlo,monospace}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px 12px;background:var(--bg);border-radius:7px;margin:6px 0}
+a{color:var(--accent)}
+details{margin-top:14px}summary{cursor:pointer}
+.drop{border:1px dashed var(--muted);border-radius:10px;padding:26px 16px;text-align:center}.drop.over{border-color:var(--accent)}
+iframe{width:100%;height:78vh;border:1px solid var(--line);border-radius:10px;margin-top:18px;background:var(--card)}
+svg{display:block;width:100%;height:auto;margin:8px 0}svg text{fill:var(--muted);font-size:12px}
+#error{position:sticky;top:0;z-index:2;background:var(--card);border-bottom:1px solid var(--line);color:var(--bad);padding:10px 24px;white-space:pre-wrap}
+@media(max-width:760px){main{padding:16px}.split{grid-template-columns:minmax(0,1fr)}header{padding:12px 16px 0}}
+</style>
+</head>
+<body>
+<header><strong>Research Loop Lab</strong>
+<nav role="tablist"><button role="tab" data-tab="studies">研究</button><button role="tab" data-tab="claim">检查已有结果</button></nav></header>
+<div id="error" role="alert" hidden></div>
+<main id="main"></main>
+<script>
+const TOKEN = "__TOKEN__";
+const $main = document.getElementById("main"), $error = document.getElementById("error");
+let who = "";
+
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k in el && typeof v !== "string") el[k] = v;
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  el.append(...children.flat(9).filter(c => c != null && c !== false));
+  return el;
+}
+function s(tag, attrs, text) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  if (text != null) el.textContent = text;
+  return el;
+}
+async function api(path, body) {
+  const response = await fetch("/api/" + path, {method: body ? "POST" : "GET",
+    headers: {"X-Desk-Token": TOKEN, "Content-Type": "application/json"}, body: body && JSON.stringify(body)});
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+function fail(error) { $error.textContent = error ? error.message : ""; $error.hidden = !error; }
+// 按下后禁用，出错时显示原因并恢复。
+function act(label, work, main) {
+  const button = h("button", {type: "button", class: main ? "main" : ""}, label);
+  button.addEventListener("click", async () => {
+    fail(); button.disabled = true;
+    try { await work(); } catch (error) { fail(error); }
+    button.disabled = false;
+  });
+  return button;
+}
+const field = (label, input) => h("label", {}, label, input);
+const tone = v => ({"成立": "ok", "不成立": "bad"}[v] || "warn");
+const num = x => String(Number(x.toPrecision(4)));
+
+// ---------- 研究 ----------
+async function studies(id) {
+  const all = await api("studies"), detail = h("div");
+  if (!all.length) {
+    $main.replaceChildren(h("h1", {}, "还没有研究"), h("p", {class: "muted"}, "写一份计划，在终端里运行。先用自带的例子试试，约一秒跑完："),
+      h("pre", {}, "uv run --locked research-loop run examples/study_demo/plan.json"), act("跑完了，刷新", () => studies()));
+    return;
+  }
+  const list = h("div", {class: "list"}, all.map(x => h("button", {type: "button", "data-id": x.id, onclick: () => open(x.id)},
+    h("b", {}, x.title), h("span", {class: "small " + (x.verdict ? tone(x.verdict) : "muted")}, x.verdict || "没有结论"), h("span", {class: "small muted"}, " · " + x.status))));
+  async function open(id) {
+    fail();
+    list.querySelectorAll("button").forEach(b => b.setAttribute("aria-current", b.dataset.id === id));
+    try { detail.replaceChildren(study(await api("studies/" + id))); } catch (e) { fail(e); }
+  }
+  $main.replaceChildren(h("div", {class: "split"}, h("div", {}, list, h("div", {class: "actions"}, act("刷新", () => studies()))), detail));
+  await open(id || all[0].id);
+}
+
+// 每次查看时的优势和区间。区间整个在 0 右边才算成立。
+function looksChart(v) {
+  const looks = v.looks.filter(l => l.diff != null);
+  if (!looks.length) return null;
+  const W = Math.max(300, Math.min(720, $main.clientWidth - 74)), left = 90, right = 16, row = 34, H = looks.length * row + 40;
+  const low = Math.min(0, ...looks.map(l => l.low)), high = Math.max(0, ...looks.map(l => l.high)), span = high - low || 1;
+  const x = value => left + (value - low) / span * (W - left - right);
+  const words = looks.map(l => `${l.seeds} 个种子，优势 ${num(l.diff)}，区间 ${num(l.low)} 至 ${num(l.high)}`).join("；");
+  const svg = s("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": words});
+  svg.append(s("line", {x1: x(0), x2: x(0), y1: 4, y2: H - 26, stroke: "var(--muted)", "stroke-dasharray": "3 3"}),
+    s("text", {x: x(0), y: H - 8, "text-anchor": "middle"}, "0，没有差别"));
+  looks.forEach((l, i) => {
+    const y = 20 + i * row, color = `var(--${tone(l.verdict)})`;
+    svg.append(s("text", {x: 0, y: y + 4}, `${l.seeds} 个种子`), s("line", {x1: x(l.low), x2: x(l.high), y1: y, y2: y, stroke: color, "stroke-width": 3, "stroke-linecap": "round"}),
+      s("circle", {cx: x(l.diff), cy: y, r: 5, fill: color}));
+  });
+  return svg;
+}
+
+function study(v) {
+  const p = v.plan, end = v.conclusion, waiting = v.status === "等你确认";
+  const name = h("input", {value: who, autocomplete: "name", oninput: e => who = e.target.value}), reason = h("input", {placeholder: "例如：和预期一致，数据划分没有问题"});
+  const decide = accept => async () => { await api(`studies/${v.study}/decide`, {who, reason: reason.value, accept}); await studies(v.study); };
+  const failed = v.runs.filter(r => r.row.status !== "ok"), problems = v.drafts.flatMap(d => d.problems);
+  return h("div", {class: "card"}, h("p", {class: "small muted", style: "margin:0"}, `${p.claim} · ${p.metric}，${p.lower_is_better ? "越低越好" : "越高越好"}`), h("h1", {}, p.question),
+    end ? h("p", {}, end.verdict ? h("strong", {class: tone(end.verdict)}, end.verdict) : h("strong", {class: "warn"}, "没有得出结论"))
+      : h("p", {class: "warn"}, "没有跑完。在终端里运行下面的命令接着跑，跑过的种子不会重跑。"),
+    !end && h("pre", {}, `uv run --locked research-loop resume ${v.study}`),
+    end && h("p", {class: "text"}, end.text),
+    problems.length > 0 && h("p", {class: "small muted"}, `模型写了 ${v.drafts.length} 稿，核对时发现：${problems.join("；")}。` + (end?.author === "model" ? "上面是改正后的版本。" : "上面改用了固定句式。")),
+    v.decision && h("p", {}, `${v.decision.who}决定${v.decision.decision}：${v.decision.reason}`),
+    waiting && h("div", {}, h("h2", {}, "是否采用这个结论"), h("div", {class: "fields"}, field("你的名字", name), field("理由", reason)),
+      h("div", {class: "actions"}, act("采用", decide(true), true), act("不采用", decide(false)))),
+    v.looks.length > 0 && h("div", {}, h("h2", {}, `${p.methods[0]} 的优势`), looksChart(v),
+      h("p", {class: "small muted"}, `运行前登记在 ${v.look_at.join("、")} 个种子时查看，所以每次用更严的 ${v.looks[0].level}% 区间。`)),
+    failed.length > 0 && h("div", {}, h("h2", {}, `${failed.length} 次运行失败`), failed.map(r => h("div", {}, h("span", {class: "small"}, `${r.row.method}，种子 ${r.row.seed}`), h("pre", {}, r.row.error)))),
+    h("details", {}, h("summary", {}, `全部 ${v.runs.length} 次运行，共 ${v.run_seconds} 秒`), h("div", {class: "scroll"}, h("table", {},
+      h("tr", {}, h("th", {}, "种子"), h("th", {}, "方法"), h("th", {class: "num"}, p.metric), h("th", {class: "num"}, "用时（秒）")),
+      v.runs.map(r => h("tr", {}, h("td", {}, String(r.row.seed)), h("td", {}, r.row.method), h("td", {class: "num"}, r.row.status === "ok" ? num(r.row[p.metric]) : "失败"), h("td", {class: "num"}, r.row.seconds.toFixed(2))))))),
+    h("details", {}, h("summary", {}, "运行前登记的计划"), h("pre", {}, JSON.stringify(p, null, 2))));
+}
+
+// ---------- 检查已有结果 ----------
+function claim() {
+  let file = null;
+  const form = h("div"), result = h("div");
+  const pick = h("input", {type: "file", accept: ".csv,.json,.jsonl", "aria-label": "选择结果文件", onchange: () => read(pick.files[0])});
+  const drop = h("div", {class: "drop", ondragover: e => { e.preventDefault(); drop.classList.add("over"); }, ondragleave: () => drop.classList.remove("over"),
+    ondrop: e => { e.preventDefault(); drop.classList.remove("over"); read(e.dataTransfer.files[0]); }}, h("p", {}, "把结果文件拖到这里，或者选择文件"), pick);
+  async function read(f, methodCol) {
+    if (!f) return;
+    fail(); result.replaceChildren();
+    try {
+      file = {name: f.name, text: typeof f.text === "string" ? f.text : await f.text()};
+      build(await api("columns", {...file, method_col: methodCol}), methodCol);
+    } catch (e) { form.replaceChildren(); fail(e); }
+  }
+  function build(info, methodCol) {
+    const select = (options, value) => h("select", {}, options.map(o => h("option", {value: o, selected: o === value}, o)));
+    const column = select(["自动识别", ...info.columns], methodCol);
+    column.addEventListener("change", () => read(file, column.value === "自动识别" ? null : column.value));
+    const head = h("p", {class: "muted small", style: "margin-top:14px"}, `${file.name}，${info.rows} 条记录，${info.methods.length} 个方法`);
+    if (info.methods.length < 2) {
+      form.replaceChildren(head, h("p", {class: "warn"}, "至少要有两个方法。请指定方法名在哪一列。"), h("div", {class: "fields"}, field("方法名在哪一列", column)));
+      return;
+    }
+    const better = select(info.methods, info.methods[0]), worse = select(info.methods, info.methods[1]);
+    const metric = select(info.metrics, info.metrics.find(m => /acc|f1|auc|score|loss|reward/i.test(m)));
+    const lower = h("select", {}, h("option", {value: ""}, "越高越好"), h("option", {value: "1"}, "越低越好"));
+    const guess = () => lower.value = /loss|error|rmse|mae|mse|latency|time/i.test(metric.value) ? "1" : "";
+    metric.addEventListener("change", guess); guess();
+    const a = h("input", {placeholder: "可不填"}), b = h("input", {placeholder: "可不填"}), where = h("input", {placeholder: "例如 lr=0.01, size=small"});
+    const looks = h("input", {type: "number", min: "1", value: "1"});
+    form.replaceChildren(head, h("div", {class: "fields"}, field("你认为更好的", better), field("对比对象", worse), field("指标", metric), field("方向", lower)),
+      h("div", {class: "fields"}, field("报告里写的数字：更好的", a), field("报告里写的数字：对比对象", b), field("加种子时看过几次结果", looks)),
+      h("div", {class: "fields"}, field("只看某种配置", where), field("方法名在哪一列", column)),
+      h("div", {class: "actions"}, act("检查这个结论", async () => {
+        const filters = {};
+        for (const part of where.value.split(/[,，]/).filter(x => x.trim())) {
+          const [k, ...x] = part.split("=");
+          if (!x.length) throw new Error("配置要写成 字段=取值");
+          filters[k.trim()] = x.join("=").trim();
+        }
+        const out = await api("check", {...file, method_col: methodCol, better: better.value, worse: worse.value, metric: metric.value, lower_is_better: !!lower.value,
+          reported: {[better.value]: a.value, [worse.value]: b.value}, where: filters, looks: Number(looks.value)});
+        const save = h("a", {href: URL.createObjectURL(new Blob([out.html], {type: "text/html"})), download: "检查报告.html"}, "下载这份报告");
+        result.replaceChildren(h("iframe", {sandbox: "", title: "检查报告", srcdoc: out.html}), h("p", {}, save));
+        result.scrollIntoView({behavior: "smooth"});
+      }, true)));
+  }
+  $main.replaceChildren(h("h1", {}, "这个结论站得住吗"), h("p", {class: "muted"}, "放入每次运行的记录，检查“A 比 B 好”有没有足够证据。文件只在本机处理。"), drop, form, result);
+}
+
+const tabs = {studies: () => studies(), claim};
+async function show(tab) {
+  fail();
+  document.querySelectorAll("nav button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === tab));
+  history.replaceState(null, "", "#" + tab);
+  try { await tabs[tab](); } catch (e) { fail(e); }
+}
+document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => show(b.dataset.tab)));
+show(tabs[location.hash.slice(1)] ? location.hash.slice(1) : "studies");
+</script>
+</body>
+</html>

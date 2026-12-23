@@ -23,6 +23,7 @@ research-loop-weekly = "research_loop.weekly_cli:main"
 research-loop = "research_loop.cli:main"
 research-loop-mcp = "research_loop.mcp_server:main"
 research-loop-web = "research_loop.server:main"
+research-loop-desk = "research_loop.desk:main"
 
 [project.optional-dependencies]
 mcp = [
