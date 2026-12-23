@@ -1,0 +1,11 @@
+method,seed,accuracy,status
+new,0,0.842,ok
+new,1,0.791,ok
+new,2,0.885,ok
+new,3,0.816,ok
+new,4,,oom
+base,0,0.823,ok
+base,1,0.801,ok
+base,2,0.836,ok
+base,3,0.809,ok
+base,4,0.818,ok

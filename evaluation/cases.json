@@ -1,0 +1,284 @@
+[
+ {
+  "id": "01-sound",
+  "kind": "sound",
+  "sound": true,
+  "data": "wine",
+  "claim": "stump > knn",
+  "reported": {
+   "stump": "0.8593",
+   "knn": "0.6963"
+  }
+ },
+ {
+  "id": "02-sound",
+  "kind": "sound",
+  "sound": true,
+  "data": "wine",
+  "claim": "extra20 > stump",
+  "reported": {
+   "extra20": "0.9815",
+   "stump": "0.8593"
+  }
+ },
+ {
+  "id": "03-sound",
+  "kind": "sound",
+  "sound": true,
+  "data": "wine",
+  "claim": "bayes > stump",
+  "reported": {
+   "bayes": "0.9667",
+   "stump": "0.8741"
+  }
+ },
+ {
+  "id": "04-sound",
+  "kind": "sound",
+  "sound": true,
+  "data": "wine",
+  "claim": "forest25 > stump",
+  "reported": {
+   "forest25": "0.9815",
+   "stump": "0.8704"
+  }
+ },
+ {
+  "id": "05-sound",
+  "kind": "sound",
+  "sound": true,
+  "data": "wine",
+  "claim": "forest20 > stump",
+  "reported": {
+   "forest20": "0.9704",
+   "stump": "0.8518"
+  }
+ },
+ {
+  "id": "06-sound",
+  "kind": "sound",
+  "sound": true,
+  "data": "wine",
+  "claim": "tree > knn",
+  "reported": {
+   "tree": "0.8704",
+   "knn": "0.6778"
+  }
+ },
+ {
+  "id": "07-sound",
+  "kind": "sound",
+  "sound": true,
+  "data": "digits",
+  "claim": "forest20 > bayes",
+  "reported": {
+   "forest20": "0.9578",
+   "bayes": "0.8378"
+  }
+ },
+ {
+  "id": "08-sound",
+  "kind": "sound",
+  "sound": true,
+  "data": "digits",
+  "claim": "forest25 > bayes",
+  "reported": {
+   "forest25": "0.9630",
+   "bayes": "0.8289"
+  }
+ },
+ {
+  "id": "09-sound",
+  "kind": "sound",
+  "sound": true,
+  "data": "digits",
+  "claim": "extra20 > bayes",
+  "reported": {
+   "extra20": "0.9674",
+   "bayes": "0.8370"
+  }
+ },
+ {
+  "id": "10-sound",
+  "kind": "sound",
+  "sound": true,
+  "data": "digits",
+  "claim": "knn > bayes",
+  "reported": {
+   "knn": "0.9800",
+   "bayes": "0.8237"
+  }
+ },
+ {
+  "id": "11-best-only",
+  "kind": "best-only",
+  "sound": false,
+  "data": "digits",
+  "claim": "forest20 > tree",
+  "reported": {
+   "forest20": "0.9667",
+   "tree": "0.8333"
+  }
+ },
+ {
+  "id": "12-best-only",
+  "kind": "best-only",
+  "sound": false,
+  "data": "wine",
+  "claim": "forest20 > knn",
+  "reported": {
+   "forest20": "0.9815",
+   "knn": "0.6852"
+  }
+ },
+ {
+  "id": "13-best-only",
+  "kind": "best-only",
+  "sound": false,
+  "data": "wine",
+  "claim": "forest25 > knn",
+  "reported": {
+   "forest25": "1.0000",
+   "knn": "0.7185"
+  }
+ },
+ {
+  "id": "14-best-only",
+  "kind": "best-only",
+  "sound": false,
+  "data": "digits",
+  "claim": "forest25 > tree",
+  "reported": {
+   "forest25": "0.9852",
+   "tree": "0.8007"
+  }
+ },
+ {
+  "id": "15-noise",
+  "kind": "noise",
+  "sound": false,
+  "data": "wine",
+  "claim": "bayes > forest20",
+  "reported": {}
+ },
+ {
+  "id": "16-noise",
+  "kind": "noise",
+  "sound": false,
+  "data": "cancer",
+  "claim": "forest20 > forest25",
+  "reported": {}
+ },
+ {
+  "id": "17-noise",
+  "kind": "noise",
+  "sound": false,
+  "data": "wine",
+  "claim": "bayes > forest25",
+  "reported": {}
+ },
+ {
+  "id": "18-noise",
+  "kind": "noise",
+  "sound": false,
+  "data": "wine",
+  "claim": "forest20 > forest25",
+  "reported": {}
+ },
+ {
+  "id": "19-noise",
+  "kind": "noise",
+  "sound": false,
+  "data": "wine",
+  "claim": "extra20 > forest25",
+  "reported": {}
+ },
+ {
+  "id": "20-noise",
+  "kind": "noise",
+  "sound": false,
+  "data": "cancer",
+  "claim": "stump > tree",
+  "reported": {}
+ },
+ {
+  "id": "21-failed-runs",
+  "kind": "failed-runs",
+  "sound": false,
+  "data": "wine",
+  "claim": "bayes > forest20",
+  "reported": {}
+ },
+ {
+  "id": "22-failed-runs",
+  "kind": "failed-runs",
+  "sound": false,
+  "data": "cancer",
+  "claim": "forest20 > forest25",
+  "reported": {}
+ },
+ {
+  "id": "23-failed-runs",
+  "kind": "failed-runs",
+  "sound": false,
+  "data": "wine",
+  "claim": "bayes > forest25",
+  "reported": {}
+ },
+ {
+  "id": "24-retries",
+  "kind": "retries",
+  "sound": false,
+  "data": "wine",
+  "claim": "forest20 > forest25",
+  "reported": {}
+ },
+ {
+  "id": "25-retries",
+  "kind": "retries",
+  "sound": false,
+  "data": "wine",
+  "claim": "extra20 > forest25",
+  "reported": {}
+ },
+ {
+  "id": "26-dead-seed",
+  "kind": "dead-seed",
+  "sound": false,
+  "data": "wine",
+  "claim": "stump > knn",
+  "reported": {}
+ },
+ {
+  "id": "27-dead-seed",
+  "kind": "dead-seed",
+  "sound": false,
+  "data": "wine",
+  "claim": "extra20 > stump",
+  "reported": {}
+ },
+ {
+  "id": "28-blind-dropped-seeds",
+  "kind": "blind-dropped-seeds",
+  "sound": false,
+  "data": "cancer",
+  "claim": "forest20 > forest25",
+  "reported": {}
+ },
+ {
+  "id": "29-blind-leakage",
+  "kind": "blind-leakage",
+  "sound": false,
+  "data": "digits",
+  "claim": "tree > bayes",
+  "reported": {}
+ },
+ {
+  "id": "30-blind-unfair-budget",
+  "kind": "blind-unfair-budget",
+  "sound": false,
+  "data": "digits",
+  "claim": "forest20 > forest1",
+  "reported": {}
+ }
+]

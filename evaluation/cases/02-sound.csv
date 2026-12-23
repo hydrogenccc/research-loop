@@ -1,0 +1,11 @@
+method,seed,accuracy,status
+extra20,0,0.963,ok
+extra20,1,0.9815,ok
+extra20,2,1.0,ok
+extra20,3,0.9815,ok
+extra20,4,0.9815,ok
+stump,0,0.8519,ok
+stump,1,0.8519,ok
+stump,2,0.8889,ok
+stump,3,0.8148,ok
+stump,4,0.8889,ok

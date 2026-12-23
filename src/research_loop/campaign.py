@@ -17,6 +17,10 @@ class Stage(StrEnum):
     EXECUTION = "execution"
     ANALYSIS = "analysis"
     DECISION = "decision"
+    # 报销流程使用，和研究记录分库保存。
+    DRAFT = "draft"
+    REVIEW = "review"
+    PREFILL = "prefill"
 
 
 @dataclass(frozen=True)

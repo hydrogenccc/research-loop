@@ -1,0 +1,16 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --extra mcp
+      - run: uv run --locked --extra mcp python -m unittest discover -s tests
+      - run: uv run --locked python evaluation/run_eval.py
+      - run: uv run --locked python evaluation/expense_eval.py
+      # 评测结果变了却没有更新文件时失败
+      - run: git diff --exit-code evaluation

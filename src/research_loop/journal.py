@@ -34,6 +34,10 @@ class Journal:
                 );
                 CREATE INDEX IF NOT EXISTS artifacts_campaign_order
                     ON artifacts(campaign_id, created_at, id);
+                CREATE TRIGGER IF NOT EXISTS artifacts_no_update BEFORE UPDATE ON artifacts
+                    BEGIN SELECT RAISE(ABORT, 'artifacts are append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS artifacts_no_delete BEFORE DELETE ON artifacts
+                    BEGIN SELECT RAISE(ABORT, 'artifacts are append-only'); END;
                 """
             )
 

@@ -1,0 +1,11 @@
+method,seed,accuracy,status
+forest25,0,0.9407,ok
+forest25,1,0.9593,ok
+forest25,2,0.9704,ok
+forest25,3,0.9815,ok
+forest25,4,0.963,ok
+bayes,0,0.8185,ok
+bayes,1,0.8444,ok
+bayes,2,0.8037,ok
+bayes,3,0.8222,ok
+bayes,4,0.8556,ok

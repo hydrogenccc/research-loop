@@ -1,0 +1,16 @@
+method,seed,accuracy,status
+extra20,0,1.0,ok
+extra20,1,1.0,ok
+extra20,2,1.0,ok
+extra20,3,1.0,ok
+extra20,4,0.9815,ok
+extra20,0,1.0,ok
+extra20,1,0.9815,ok
+extra20,2,1.0,ok
+extra20,3,1.0,ok
+extra20,4,1.0,ok
+forest25,0,1.0,ok
+forest25,1,0.9815,ok
+forest25,2,1.0,ok
+forest25,3,0.9815,ok
+forest25,4,1.0,ok

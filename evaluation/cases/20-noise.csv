@@ -1,0 +1,11 @@
+method,seed,accuracy,status
+stump,0,0.9181,ok
+stump,1,0.9415,ok
+stump,2,0.8947,ok
+stump,3,0.9006,ok
+stump,4,0.9532,ok
+tree,0,0.9415,ok
+tree,1,0.9298,ok
+tree,2,0.9006,ok
+tree,3,0.9181,ok
+tree,4,0.8947,ok

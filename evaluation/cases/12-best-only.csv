@@ -1,0 +1,11 @@
+method,seed,accuracy,status
+forest20,0,0.9444,ok
+forest20,1,0.9444,ok
+forest20,2,0.963,ok
+forest20,3,0.9815,ok
+forest20,4,0.9815,ok
+knn,0,0.6852,ok
+knn,1,0.7593,ok
+knn,2,0.6481,ok
+knn,3,0.6852,ok
+knn,4,0.6481,ok

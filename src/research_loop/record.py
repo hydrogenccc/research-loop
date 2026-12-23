@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from research_loop.campaign import Artifact, Stage
+from research_loop.provenance import environment
 
 
 def begin(journal, question, scope):
@@ -17,6 +18,8 @@ def begin(journal, question, scope):
 def recorder(journal, cid, previous):
     def save(stage, **content):
         nonlocal previous
+        if stage is Stage.EXECUTION:
+            content["environment"] = environment()
         item = Artifact.create(cid, stage, content, (previous,))
         journal.append_artifact(item)
         previous = item.id

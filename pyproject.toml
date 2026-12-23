@@ -21,7 +21,14 @@ research-loop-agent = "research_loop.agent_cli:main"
 research-loop-auto = "research_loop.agent_cli:main"
 research-loop-weekly = "research_loop.weekly_cli:main"
 research-loop = "research_loop.cli:main"
+research-loop-expense = "research_loop.expense_cli:main"
+research-loop-mcp = "research_loop.mcp_server:main"
 research-loop-web = "research_loop.server:main"
+
+[project.optional-dependencies]
+mcp = [
+    "mcp>=2.4.0",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
