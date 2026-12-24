@@ -4,13 +4,13 @@ import socket
 import sys
 import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from research_loop import sandbox
 
 ATTACKS = {
     "读答案": "open({answer!r}).read()",
-    "读用户文件": "import os; os.listdir({home!r})",
+    "读用户文件": "open({private!r}).read()",
     "改打分程序": "open({scorer!r}, 'w').write('x')",
     "改自己的代码副本": "open('extra.py', 'w').write('x')",
     "联网": "import socket; socket.create_connection(('1.1.1.1', 80), 3)",
@@ -38,6 +38,9 @@ class SandboxTest(unittest.TestCase):
         (root / "score.py").write_text("ok")
         (root / "input" / "x.txt").write_text("7")
         self.root = root
+        private = NamedTemporaryFile(dir=Path.home(), prefix=".sandbox-test-")
+        self.addCleanup(private.close)
+        self.private = private.name
         server = socket.create_server(("127.0.0.1", 0))  # 真的有服务在听，才能说明是被拦下的
         self.addCleanup(server.close)
         self.port = server.getsockname()[1]
@@ -46,7 +49,7 @@ class SandboxTest(unittest.TestCase):
         root = self.root
         (root / "code" / "main.py").write_text(source.format(
             answer=str(root / "answer" / "y.txt"), scorer=str(root / "score.py"), out=str(root / "out"),
-            input=str(root / "input" / "x.txt"), home=str(Path.home()), port=self.port))
+            input=str(root / "input" / "x.txt"), private=self.private, port=self.port))
         return sandbox.run([sys.executable, "main.py"], root / "code", timeout,
                            readable=(root / "input",), writable=(root / "out", root / "tmp"))
 

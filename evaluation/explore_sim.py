@@ -28,6 +28,9 @@ class MemoryJournal:
         self.rows.append({"id": item.id, "stage": item.stage.value, "content": item.content,
                           "created_at": item.created_at})
 
+    def list_campaigns(self):
+        return []
+
     def list_artifacts(self, _):
         return list(self.rows)
 

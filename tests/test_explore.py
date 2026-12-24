@@ -94,6 +94,12 @@ class ExploreTest(unittest.TestCase):
         subprocess.run(["git", "apply", "-"], cwd=self.root, input=view["diff"], text=True, check=True)
         self.assertEqual((self.root / "model.py").read_text(), model(1)["model.py"])
 
+    def test_reopening_the_same_test_set_is_disclosed(self):
+        _, first = self.go(model(1))
+        self.assertNotIn("之前已经打开过", first["conclusion"]["text"])
+        _, second = self.go(model(2))
+        self.assertIn("之前已经打开过 1 次", second["conclusion"]["text"])
+
     def test_lower_is_better(self):
         _, view = self.go(model(1), model(-1), lower_is_better=True)
         self.assertEqual(self.outcomes(view), [DROPPED, KEPT])

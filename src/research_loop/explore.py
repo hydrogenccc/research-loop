@@ -334,6 +334,7 @@ def explore(journal, plan=None, files=None, study_id=None, propose=None, isolate
         if _digest(_inside(Path(plan["folder"]), name).read_bytes()) != digest:
             raise StudyError(f"{name} 在探索开始后被改过，结果前后不能比较。请新开一次探索")
     lab = Lab(plan, journal, study_id, records, start["isolated"], tell)
+    lab.opened = _opened_before(journal, study_id, plan)
     looks, screen = schedule(plan), range(plan["screen_seeds"])
     lab.once(Stage.EXPERIMENT_SPEC, "spec", lambda: {
         "look_at": looks, "error_rate": ERROR_RATE,
@@ -432,6 +433,17 @@ def _confirm(lab, chain, looks):
     return whole
 
 
+def _opened_before(journal, study_id, plan):
+    """同样的出题方式，测试集在别的探索里开过几次。看得越多，越可能碰巧通过。"""
+    count = 0
+    for item in journal.list_campaigns():
+        records = journal.list_artifacts(item["id"]) if item["id"] != study_id else []
+        other = records[0]["content"].get("explore") if records else None
+        if other and all(other[k] == plan[k] for k in ("folder", "prepare", "locked")):
+            count += any(r["content"].get("split") == "test" for r in records)
+    return count
+
+
 def _finish(lab, chain, proof):
     """整体证实后才打开封存的测试集，只比较原来的代码和最后的代码。"""
     plan, kept = lab.plan, len(chain) - 1
@@ -454,7 +466,9 @@ def _finish(lab, chain, proof):
     return {"kind": "conclusion", "status": WAITING, "held": held,
             "text": head + f"封存的测试集上，{plan['metric']} 从 {_shown(plan, mean(old)):.4g} 变为 "
             f"{_shown(plan, mean(new)):.4g}，优势 {diff:+.4g}，95% 区间 {low:+.4g} 至 {high:+.4g}。"
-            + ("在没见过的数据上仍然成立。" if held else "在没见过的数据上不能确认有改进，建议不要采用。"),
+            + ("在没见过的数据上仍然成立。" if held else "在没见过的数据上不能确认有改进，建议不要采用。")
+            + (f"注意：这份测试集之前已经打开过 {lab.opened} 次，这个结果要打折扣，最好换一份新的测试数据。" if lab.opened else ""),
+            "opened_before": lab.opened,
             "test": {"old": _shown(plan, mean(old)), "new": _shown(plan, mean(new)), "diff": diff, "low": low,
                      "high": high, "seeds": plan["test_seeds"]}}
 
