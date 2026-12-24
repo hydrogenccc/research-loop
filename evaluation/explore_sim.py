@@ -73,7 +73,7 @@ def guarded(plan, propose, start):
     """返回 (单独证实的改动, 交出的代码水平, 探索时最好的水平)。整体没有证实就不交出代码。"""
     journal = MemoryJournal()
     with patch.object(module, "run_once", train):
-        study = explore(journal, plan, start, propose=propose)
+        study = explore(journal, plan, start, propose=propose, isolated=False)
     view, proven, now = overview(journal, study), [], level(start)
     for item in view["ideas"]:
         if item["outcome"] == KEPT:

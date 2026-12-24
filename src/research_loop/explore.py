@@ -10,6 +10,8 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import re
+import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -30,7 +32,7 @@ CONFIRM_START = 10_000  # 复验种子从这里开始，不和探索时用过的
 TEST_START = 90_000_000
 KEPT, DROPPED = "先留下", "没有更好"
 BROKEN, REPEATED, NO_ANSWER = "运行失败", "和试过的一样", "没有给出可用的改动"
-DEFAULTS = {"lower_is_better": False, "context": "", "readable": [], "ideas": 12,
+DEFAULTS = {"lower_is_better": False, "context": "", "readable": [], "agent": [], "ideas": 12,
             "screen_seeds": 3, "first_seeds": 8, "max_seeds": 32, "test_seeds": 12, "timeout": 120, "workers": 4}
 COMMANDS = {"prepare": ("{input}", "{answer}", "{seed}", "{split}"), "run": ("{input}", "{output}", "{seed}"),
             "score": ("{answer}", "{output}")}
@@ -63,9 +65,9 @@ def load_plan(path):
             raise StudyError(f"计划缺少 {name}")
     if not isinstance(plan["context"], str) or not isinstance(plan["lower_is_better"], bool):
         raise StudyError("context 必须是文字，lower_is_better 必须是 true 或 false")
-    for name in ("editable", "readable"):
+    for name in ("editable", "readable", "agent"):
         if not isinstance(plan[name], list) or not all(isinstance(x, str) for x in plan[name]):
-            raise StudyError(f"{name} 要写成文件名数组")
+            raise StudyError(f"{name} 要写成文字数组")
     if not plan["editable"]:
         raise StudyError("editable 里至少要有一个允许修改的文件")
     for name, marks in COMMANDS.items():
@@ -175,10 +177,8 @@ def check_proposal(answer, editable):
                 raise ValueError(f"{name} 有语法错误：{error}") from error
 
 
-def deepseek_propose(plan, files, history, broken, on_call):
+def _prompt(plan, files, history, broken):
     """broken 是上一稿的 {idea, files, error}；没有就提新想法。"""
-    from research_loop.model import ask
-
     better = "越低越好" if plan["lower_is_better"] else "越高越好"
     prompt = (
         f"你在改进一段机器学习代码。目标：{plan['goal']}\n指标 {plan['metric']}，{better}。\n{plan['context']}\n"
@@ -192,9 +192,59 @@ def deepseek_propose(plan, files, history, broken, on_call):
                    f"上一稿代码：{json.dumps(broken['files'], ensure_ascii=False)}\n请修好它，不要换想法。")
     else:
         prompt += "请提出一个没试过的新改动。"
-    answer = ask(prompt, validate=lambda a: check_proposal(a, plan["editable"]), max_tokens=8000, on_call=on_call,
-                 temperature=1.0)
+    return prompt
+
+
+def deepseek_propose(plan, files, history, broken, on_call):
+    from research_loop.model import ask
+
+    answer = ask(_prompt(plan, files, history, broken), validate=lambda a: check_proposal(a, plan["editable"]),
+                 max_tokens=8000, on_call=on_call, temperature=1.0)
     return {"idea": answer["idea"].strip(), "files": answer["files"]}
+
+
+def agent_propose(plan, files, history, broken, on_call):
+    """用计划里 agent 写的命令提想法：标准输入给要求，标准输出收 JSON。命令以用户自己的权限运行，不隔离。"""
+    prompt, problem = _prompt(plan, files, history, broken), ""
+    for _ in range(3):
+        started, outcome = time.monotonic(), "ok"
+        try:
+            with TemporaryDirectory() as empty:  # 从空文件夹启动，不把打分程序送到它眼前
+                done = subprocess.run(plan["agent"], input=prompt + problem, cwd=empty, capture_output=True, text=True,
+                                      timeout=900)
+            if done.returncode:
+                raise OSError(f"{plan['agent'][0]} 退出码 {done.returncode}：{(done.stderr or done.stdout).strip()[-500:]}")
+            answer = _last_json(done.stdout)
+            check_proposal(answer, plan["editable"])
+            return {"idea": answer["idea"].strip(), "files": answer["files"]}
+        except subprocess.TimeoutExpired as error:
+            outcome = "超时"
+            raise OSError(f"{plan['agent'][0]} 超过 900 秒没有回答") from error
+        except ValueError as error:
+            outcome = f"未通过校验：{error}"
+            problem = f"\n上次输出未通过校验：{error}。请修正后只返回符合要求的 JSON。"
+        except OSError as error:
+            outcome = f"运行失败：{error}"
+            raise
+        finally:
+            on_call({"model": plan["agent"][0], "outcome": outcome, "seconds": round(time.monotonic() - started, 3),
+                     "input_tokens": 0, "output_tokens": 0})
+    raise ValueError(outcome)
+
+
+def _last_json(text):
+    """智能体常在 JSON 前后说几句话，取最后一个含 idea 的对象。"""
+    found, decoder, at = None, json.JSONDecoder(), 0
+    while match := re.compile(r"\{").search(text, at):
+        try:
+            value, at = decoder.raw_decode(text, match.start())
+            if "idea" in value:
+                found = value
+        except json.JSONDecodeError:
+            at = match.end()
+    if found is None:
+        raise ValueError("没有找到含 idea 的 JSON")
+    return found
 
 
 # ---------- 判断 ----------
@@ -265,9 +315,8 @@ class Lab:
 
 # ---------- 流程 ----------
 
-def explore(journal, plan=None, files=None, study_id=None, propose=deepseek_propose, isolated=True,
-            tell=lambda text: None):
-    """开始或接着跑一次探索，返回编号。"""
+def explore(journal, plan=None, files=None, study_id=None, propose=None, isolated=True, tell=lambda text: None):
+    """开始或接着跑一次探索，返回编号。propose 不填时，按计划用 agent 命令或 DeepSeek。"""
     if study_id is None:
         _check_isolation(isolated)
         study_id = str(uuid4())
@@ -280,6 +329,7 @@ def explore(journal, plan=None, files=None, study_id=None, propose=deepseek_prop
     if _conclusion(records):
         raise StudyError("这次探索已经结束了")
     _check_isolation(start["isolated"])
+    propose = propose or (agent_propose if plan.get("agent") else deepseek_propose)
     for name, digest in plan["locked"].items():
         if _digest(_inside(Path(plan["folder"]), name).read_bytes()) != digest:
             raise StudyError(f"{name} 在探索开始后被改过，结果前后不能比较。请新开一次探索")
@@ -310,7 +360,7 @@ def explore(journal, plan=None, files=None, study_id=None, propose=deepseek_prop
 
 def _check_isolation(isolated):
     if isolated and not sandbox.available():
-        raise StudyError("这台电脑没有可用的隔离环境（目前只支持 macOS），不能直接运行模型写的代码")
+        raise StudyError("这台电脑没有可用的隔离环境，不能直接运行模型写的代码。macOS 自带；Linux 请安装 bubblewrap，并允许普通用户使用")
 
 
 def _shown(plan, value):

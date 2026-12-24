@@ -1,7 +1,7 @@
 """在受限环境里运行智能体写的代码。
 
 不能联网，不能读用户的文件（只放行 Python 环境、代码副本和输入），只能写输出和临时文件夹，
-也不能启动 Python 以外的程序。目前只支持 macOS 自带的 sandbox-exec。
+也不能启动 Python 以外的程序。macOS 用自带的 sandbox-exec，Linux 用 bubblewrap（要先装好 bwrap）。
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import time
+from functools import cache
 from pathlib import Path
 
 TOOL = "/usr/bin/sandbox-exec"
@@ -19,8 +20,27 @@ TOOL = "/usr/bin/sandbox-exec"
 PRIVATE = ("/Users", "/Volumes", "/private/tmp", "/private/var/folders", "/private/var/tmp", "/private/etc/ssh")
 
 
+@cache
 def available():
-    return sys.platform == "darwin" and Path(TOOL).exists()
+    if sys.platform == "darwin":
+        return Path(TOOL).exists()
+    # 有些 Linux 装了 bwrap 却不允许普通用户使用，真跑一次才知道。
+    tool = shutil.which("bwrap")
+    return bool(tool) and subprocess.run([tool, "--unshare-all", "--ro-bind", "/", "/", sys.executable, "-c", ""],
+                                         capture_output=True).returncode == 0
+
+
+def bwrap(cwd, readable, writable):
+    """Linux：从空的文件系统开始，只挂上需要的文件夹。没挂上的东西，里面根本看不到。"""
+    out = [shutil.which("bwrap"), "--unshare-all", "--die-with-parent", "--proc", "/proc", "--dev", "/dev"]
+    for path in ("/usr/lib", "/usr/lib64", "/lib", "/lib64", "/etc/ld.so.cache"):  # 系统动态库，不含 /usr/bin
+        out += ["--ro-bind-try", path, path]
+    python = {p for x in (sys.prefix, sys.base_prefix) for p in (x, str(Path(x).resolve()))}
+    for path in (*sorted(python), *map(str, (cwd, *readable))):
+        out += ["--ro-bind", path, path]
+    for path in map(str, writable):
+        out += ["--bind", path, path]
+    return [*out, "--remount-ro", "/", "--chdir", str(cwd)]
 
 
 def _quote(path):
@@ -58,7 +78,9 @@ def run(command, cwd, timeout, readable=(), writable=(), isolated=True):
     if isolated:
         if not available():
             raise RuntimeError("这台电脑没有可用的隔离环境")
-        command = [TOOL, "-p", profile((cwd, *readable), writable), *command]
+        wrapper = ([TOOL, "-p", profile((cwd, *readable), writable)] if sys.platform == "darwin"
+                   else bwrap(cwd, readable, writable))
+        command = [*wrapper, *command]
     started = time.monotonic()
     process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True)

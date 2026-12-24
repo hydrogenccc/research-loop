@@ -89,11 +89,14 @@ def handle(args, journal):
     try:
         if args.command == "explore" or (
                 args.command == "resume" and any_overview(journal, args.study).get("kind") == "explore"):
-            if not Path(os.environ.get("RESEARCH_MODEL_ENV", "")).is_file():
-                raise StudyError("请把 RESEARCH_MODEL_ENV 指向填好的 .env 文件")
+            plan, files = (exploring.load_plan(args.plan) if args.command == "explore"
+                           else (any_overview(journal, args.study)["plan"], None))
+            agent = plan.get("agent")
+            if not agent and not Path(os.environ.get("RESEARCH_MODEL_ENV", "")).is_file():
+                raise StudyError("请把 RESEARCH_MODEL_ENV 指向填好的 .env 文件，或在计划里写 agent")
             if args.command == "explore":
-                plan, files = exploring.load_plan(args.plan)
-                tell(f"会把 {'、'.join(files)} 的代码和运行报错发给 DeepSeek，最多试 {plan['ideas']} 个想法。你的文件不会被改动。")
+                tell(f"会把 {'、'.join(files)} 的代码和运行报错发给 {agent[0] if agent else 'DeepSeek'}，"
+                     f"最多试 {plan['ideas']} 个想法。你的文件不会被改动。")
                 study = exploring.explore(journal, plan, files, isolated=not args.no_isolation, tell=tell)
             else:
                 study = exploring.explore(journal, study_id=args.study, tell=tell)

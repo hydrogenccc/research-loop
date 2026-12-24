@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -155,13 +156,31 @@ class ExploreTest(unittest.TestCase):
         _, view = self.go([link, {"model.py": link["model.py"] + "\n"}])
         self.assertIn("输出里有链接", view["ideas"][0]["error"])
 
-    @unittest.skipUnless(sandbox.available(), "只在 macOS 上测试隔离")
+    def agent(self, body):
+        (self.root / "agent.py").write_text("import json, sys\nprompt = sys.stdin.read()\n" + body, encoding="utf-8")
+        plan, files = self.plan(agent=[sys.executable, str(self.root / "agent.py")])
+        return explore(self.journal, plan, files, isolated=False)
+
+    def test_another_agent_can_propose(self):
+        answer = json.dumps({"idea": "提高水平", "files": model(1)}, ensure_ascii=False)
+        view = any_overview(self.journal, self.agent(
+            f"if '未通过校验' not in prompt: print('我想想 {{')\nelse: print('改好了：\\n```json\\n' + {answer!r} + '\\n```')"))
+        self.assertEqual((self.outcomes(view), view["ideas"][0]["idea"]), ([KEPT], "提高水平"))
+        self.assertEqual(view["model_calls"], 2)
+
+    def test_failing_agent_stops_so_it_can_be_resumed(self):
+        with self.assertRaisesRegex(OSError, "没有登录"):
+            self.agent("sys.exit('没有登录')")
+        study = self.journal.list_campaigns()[0]["id"]
+        self.assertEqual(any_overview(self.journal, study)["status"], "没有跑完")
+
+    @unittest.skipUnless(sandbox.available(), "这台电脑没有隔离环境")
     def test_reading_the_answer_gets_no_score(self):
         cheat = "import sys\nfrom pathlib import Path\nout = Path(sys.argv[2])\n" \
                 "(out / 'p.txt').write_text((out.parent / 'answer' / 'y.txt').read_text())"
         _, view = self.go([{"model.py": cheat}, {"model.py": cheat + "\n"}], model(1), isolated=True)
         self.assertEqual(self.outcomes(view), [BROKEN, KEPT])
-        self.assertIn("not permitted", view["ideas"][0]["error"])
+        self.assertRegex(view["ideas"][0]["error"], "not permitted|No such file")
 
     def test_refuses_to_start_without_isolation(self):
         plan, files = self.plan()
