@@ -3,7 +3,8 @@
 第一次先准备数据：uv run --locked --extra demo python evaluation/explore_real.py data
 跑一组：            uv run --locked --extra demo python evaluation/explore_real.py run covtype 0
 汇总：              uv run --locked --extra demo python evaluation/explore_real.py table
-数据集：Covertype（CC BY 4.0）和 California Housing，由 scikit-learn 下载，不放进仓库。
+数据集：Covertype（CC BY 4.0）、California Housing，以及后来换的 MiniBooNE 和 Superconductivity（CC BY 4.0，来自 OpenML）。
+由 scikit-learn 下载，不放进仓库。
 """
 
 import json
@@ -25,12 +26,18 @@ TASKS = {
     "covtype": ("提高森林植被类型的分类准确率", "accuracy", False,
                 "x 有 54 列：前 10 列是海拔、坡度、距离等连续量，后 44 列是荒野区和土壤类型的 0/1 编码。y 是 1 到 7 的类别。"),
     "housing": ("降低加州街区房价中位数的预测误差", "mae", True,
-                "x 有 8 列：收入中位数、房龄、平均房间数、平均卧室数、人口、平均住户人数、纬度、经度。y 的单位是十万美元。")}
+                "x 有 8 列：收入中位数、房龄、平均房间数、平均卧室数、人口、平均住户人数、纬度、经度。y 的单位是十万美元。"),
+    "miniboone": ("提高粒子事件的二分类准确率", "accuracy", False,
+                  "x 有 50 列，都是探测器测到的连续量，-999 表示没有测到。y 是 0 或 1。"),
+    "superconduct": ("降低超导材料临界温度的预测误差", "mae", True,
+                     "x 有 81 列，是由化学式算出的元素性质统计量（均值、加权均值、熵、极差、标准差等）。y 的单位是开尔文。")}
+HOLDOUT = ("miniboone", "superconduct")  # 规则定下来以后才用，见 HOLDOUT_PLAN.md
+WAYS = {"greedy": "跑 1 次，涨了就留", "greedy3": "跑 3 次，涨了就留", "guarded": "本项目"}
 
 
 def download():
     import numpy as np
-    from sklearn.datasets import fetch_california_housing, fetch_covtype
+    from sklearn.datasets import fetch_california_housing, fetch_covtype, fetch_openml
     target = HERE.parent / "data" / "eval"
     target.mkdir(parents=True, exist_ok=True)
     for name, fetch in (("covtype", fetch_covtype), ("housing", fetch_california_housing)):
@@ -38,6 +45,12 @@ def download():
         np.save(target / f"{name}_x.npy", x.astype("float32"))
         np.save(target / f"{name}_y.npy", y)
         print(name, x.shape)
+    for name, number in (("miniboone", 41150), ("superconduct", 43174)):
+        x, y = fetch_openml(data_id=number, as_frame=False, parser="liac-arff", return_X_y=True)
+        y = (np.char.lower(y.astype(str)) == "true").astype("int64") if name == "miniboone" else y
+        np.save(target / f"{name}_x.npy", x.astype("float32"))
+        np.save(target / f"{name}_y.npy", y)
+        print(name, x.shape, y.mean())
 
 
 def make_plan(name, rep):
@@ -57,12 +70,12 @@ def make_plan(name, rep):
         path.unlink()
 
 
-def greedy(plan, original):
-    """常见做法：每个想法跑一次，分数涨了就留下。"""
+def greedy(plan, original, seeds=1):
+    """常见做法：每个想法跑一次（或几次取平均），分数涨了就留下。"""
     journal = MemoryJournal()
     journal.rows.append({"id": "start", "stage": "question", "content": {}, "created_at": ""})
     lab, best, history, kept = Lab(plan, journal, "greedy", journal.rows), original, [], []
-    score = lab.values((best,), "dev", [0])[0][0][0]
+    score = mean(lab.values((best,), "dev", range(seeds))[0][0])
     for _ in range(IDEAS):
         broken = None
         for _ in range(2):
@@ -72,16 +85,17 @@ def greedy(plan, original):
                 history.append({"想法": "（没有给出可用的改动）", "结果": str(error)[:200]})
                 break
             files = best | idea["files"]
-            (values,), (rows,) = lab.values((files,), "dev", [0])
-            if values[0] is None:
-                broken = idea | {"error": rows[0]["error"]}
+            (values,), (rows,) = lab.values((files,), "dev", range(seeds))
+            if None in values:
+                broken = idea | {"error": next(r["error"] for r in rows if r["status"] != "ok")}
                 continue
-            better = values[0] > score
+            value = mean(values)
+            better = value > score
             history.append({"想法": idea["idea"], "结果": "留下" if better else "分数没涨，撤回",
-                            "变化": round(values[0] - score, 5)})
+                            "变化": round(value - score, 5)})
             if better:
-                kept.append({"idea": idea["idea"], "files": files, "gain": values[0] - score})
-                best, score = files, values[0]
+                kept.append({"idea": idea["idea"], "files": files, "gain": value - score})
+                best, score = files, value
             break
     return kept, len(lab.done)
 
@@ -130,25 +144,29 @@ def judge(plan, original, kept, scores):
 def run(name, rep):
     plan, original = make_plan(name, rep)
     started = time.time()
-    loose, loose_runs = greedy(plan, original)
+    loose, runs = {}, {}
+    for way, seeds in (("greedy", 1), ("greedy3", 3)):
+        if way == "greedy" or name in HOLDOUT:
+            loose[way], runs[way] = greedy(plan, original, seeds)
     strict, view, ideas = guarded(plan, original)
-    print("选完", round(time.time() - started), "秒，留下", len(loose), len(strict), flush=True)
-    versions = {code_id(f): f for f in [original, *(k["files"] for k in loose + strict)]}
+    kept_by = loose | {"guarded": strict}
+    print("选完", round(time.time() - started), "秒，留下", [len(k) for k in kept_by.values()], flush=True)
+    versions = {code_id(f): f for f in [original, *(k["files"] for kept in kept_by.values() for k in kept)]}
     scores = truth(plan, list(versions.values()))
     out = {"task": name, "rep": rep, "metric": plan["metric"], "original": mean(scores[code_id(original)]),
-           "greedy": {"runs": loose_runs, "kept": judge(plan, original, loose, scores)},
+           **{way: {"runs": runs[way], "kept": judge(plan, original, loose[way], scores)} for way in loose},
            "guarded": {"runs": view["runs"], "kept": judge(plan, original, strict, scores), "ideas": ideas,
                        "whole": bool(view["whole"] and view["whole"]["proven"]),
                        "conclusion": view["conclusion"]}}
-    for way, kept in (("greedy", loose), ("guarded", strict)):
+    for way, kept in kept_by.items():
         # 本项目没有证实整体更好时，建议是不采用，所以最终用的还是原来的代码。
-        use = kept and (way == "greedy" or view["conclusion"].get("held"))
+        use = kept and (way != "guarded" or view["conclusion"].get("held"))
         final = scores[code_id(kept[-1]["files"] if use else original)]
         out[way]["final"] = None if None in final else mean(final)
         out[way]["total"] = judge(plan, original, [kept[-1]], scores)[0]["true"] if use else None
     RUNS.mkdir(exist_ok=True)
     (RUNS / f"{name}-{rep}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    for way in ("greedy", "guarded"):
+    for way in kept_by:
         print(way, out[way]["runs"], "次；真实", round(out["original"], 4), "→", out[way]["final"],
               [k["verdict"] + ("（单独证实）" if k["proven"] else "") for k in out[way]["kept"]])
     print(out["guarded"]["conclusion"]["text"])
@@ -156,36 +174,37 @@ def run(name, rep):
 
 
 def table():
-    """汇总成 EXPLORE_REAL.md。数字全部从逐组结果里算出来。"""
+    """两份报告的数字全部从逐组结果里算出来。"""
     runs = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(RUNS.glob("*.json"))]
-    kinds = ("真改进", "看不出改进", "反而变差")
-    lines = ["| 任务 | 指标 | 原来 | 涨了就留 | 本项目 | 训练次数 | 本项目的建议 |", "|---|---|---|---|---|---|---|"]
-    better = {"greedy": 0, "guarded": 0}
+    for report, chosen in (("EXPLORE_REAL", [r for r in runs if r["task"] not in HOLDOUT]),
+                           ("EXPLORE_HOLDOUT", [r for r in runs if r["task"] in HOLDOUT])):
+        template = HERE / "explore_tasks" / f"{report}.md"
+        if chosen and template.exists():
+            text = "\n".join(summary(chosen))
+            (HERE / f"{report}.md").write_text(template.read_text(encoding="utf-8").replace("{table}", text),
+                                               encoding="utf-8")
+            print(report, text, sep="\n")
+
+
+def summary(runs):
+    ways = [w for w in WAYS if w in runs[0]]
+    lines = ["| 任务 | 指标 | 原来 | " + " | ".join(WAYS[w] for w in ways) + " | 训练次数 | 本项目的建议 |",
+             "|---" * (5 + len(ways)) + "|"]
     for r in runs:
-        sign = -1 if r["metric"] == "mae" else 1
-        a, b = r["greedy"]["final"], r["guarded"]["final"]
-        if a is not None and b is not None and round(a, 4) != round(b, 4):
-            better["guarded" if sign * b > sign * a else "greedy"] += 1
-        held = r["guarded"]["conclusion"].get("held")
-        cells = [f"{x:.4f}" if x is not None else "运行失败" for x in (r["original"], a, b)]
-        lines.append(f"| {r['task']} {r['rep']} | {r['metric']}{'↓' if sign < 0 else '↑'} | {' | '.join(cells)} | "
-                     f"{r['greedy']['runs']} 对 {r['guarded']['runs']} | {'采用' if held else '不采用'} |")
-    count = {}
-    for r in runs:
-        for way in ("greedy", "guarded"):
-            for k in r[way]["kept"]:
-                for name in (way, "proven" if k["proven"] else None):
-                    if name:
-                        count.setdefault(name, dict.fromkeys(kinds, 0)).setdefault(k["verdict"], 0)
-                        count[name][k["verdict"]] += 1
-    lines += ["", "| 留下的改动 | 真改进 | 看不出改进 | 反而变差 |", "|---|---|---|---|"]
-    for name, label in (("greedy", "涨了就留"), ("guarded", "本项目，先留下的"), ("proven", "本项目，标为单独证实的")):
-        c = count.get(name, dict.fromkeys(kinds, 0))
-        lines.append(f"| {label} | " + " | ".join(str(c[k]) for k in kinds) + " |")
-    text = (HERE / "explore_tasks" / "REPORT.md").read_text(encoding="utf-8")
-    (HERE / "EXPLORE_REAL.md").write_text(text.replace("{table}", "\n".join(lines)), encoding="utf-8")
-    print("\n".join(lines))
-    print("最终成绩更好的组数", better)
+        cells = [f"{x:.4f}" if x is not None else "运行失败" for x in (r["original"], *(r[w]["final"] for w in ways))]
+        lines.append(f"| {r['task']} {r['rep']} | {r['metric']}{'↓' if r['metric'] == 'mae' else '↑'} | "
+                     f"{' | '.join(cells)} | {'、'.join(str(r[w]['runs']) for w in ways)} | "
+                     f"{'采用' if r['guarded']['conclusion'].get('held') else '不采用'} |")
+    kinds = ["真改进", "看不出改进", "反而变差"]
+    groups = {WAYS[w]: [k for r in runs for k in r[w]["kept"]] for w in ways}
+    groups["本项目，先留下的"] = kept = groups.pop("本项目")
+    groups["本项目，标为单独证实的"] = [k for k in kept if k["proven"]]
+    if any(k["verdict"] not in kinds for items in groups.values() for k in items):
+        kinds.append("在新数据上运行失败")
+    lines += ["", "| 留下的改动 | " + " | ".join(kinds) + " |", "|---" * (1 + len(kinds)) + "|"]
+    for label, items in groups.items():
+        lines.append(f"| {label} | " + " | ".join(str(sum(k["verdict"] == x for k in items)) for x in kinds) + " |")
+    return lines
 
 
 if __name__ == "__main__":
