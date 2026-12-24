@@ -12,5 +12,6 @@ jobs:
       - run: uv run --locked --extra mcp python -m unittest discover -s tests
       - run: uv run --locked python evaluation/run_eval.py
       - run: uv run --locked python evaluation/stopping.py
+      - run: uv run --locked python evaluation/explore_sim.py
       # 评测结果变了却没有更新文件时失败
       - run: git diff --exit-code evaluation

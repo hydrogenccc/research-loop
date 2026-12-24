@@ -1,0 +1,276 @@
+{
+ "task": "covtype",
+ "rep": 0,
+ "metric": "accuracy",
+ "original": 0.6975312499999999,
+ "greedy": {
+  "runs": 9,
+  "kept": [
+   {
+    "idea": "将随机森林的 n_estimators 从 100 提高到 300，并在单线程下以更多树降低预测方差、稳定提升分类准确率，同时耗时仍远低于 60 秒。",
+    "claimed": 0.023333333333333317,
+    "true": [
+     0.0026062500000000044,
+     0.001520360435552174,
+     0.0036921395644478345
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "covtype.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = RandomForestClassifier(n_estimators=300, random_state=seed, n_jobs=1)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将随机森林的 max_features 从默认 sqrt(54)≈7 提高到 0.3（约16个特征），因为前10列连续量信息量大且后44列稀疏 0/1 特征中多数噪声较大，增大每次分裂考虑的特征数可让树更频繁利用高信息特征、提升分类准确率。",
+    "claimed": 0.0016666666666667052,
+    "true": [
+     0.0018812500000000038,
+     0.00012170680004811398,
+     0.0036407931999518934
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "covtype.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = RandomForestClassifier(n_estimators=300, max_features=0.3, random_state=seed, n_jobs=1)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "final": 0.70201875,
+  "total": [
+   0.004487500000000008,
+   0.0025401212186147346,
+   0.006434878781385281
+  ]
+ },
+ "guarded": {
+  "runs": 211,
+  "kept": [
+   {
+    "idea": "将随机森林的 max_features 从默认 sqrt(54)≈7 提高到 0.5（约 27 个特征），因为后 44 列是稀疏 0/1 编码，默认随机子空间每次可能只抽到少量有效特征，增大候选特征数能让分裂器更常找到有区分力的土壤/荒野区变量，从而提升分类准确率。",
+    "claimed": 0.011111111111111072,
+    "true": [
+     0.000712500000000002,
+     -0.0015518020442813728,
+     0.002976802044281377
+    ],
+    "verdict": "看不出改进",
+    "proven": false,
+    "files": {
+     "covtype.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = RandomForestClassifier(\n    n_estimators=100,\n    max_features=0.5,\n    random_state=seed,\n    n_jobs=1,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "对连续的前10列特征加入标准化并启用 ExtraTreesClassifier 的随机分裂阈值（或直接改用极端随机树），因为极端随机树对高基数连续特征和小样本更不易过拟合，且能增加树间多样性，可能提升分类准确率。",
+    "claimed": 0.0033333333333332993,
+    "true": [
+     0.0042625,
+     0.002348657652988506,
+     0.006176342347011494
+    ],
+    "verdict": "真改进",
+    "proven": false,
+    "files": {
+     "covtype.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = ExtraTreesClassifier(\n    n_estimators=200,\n    max_features=0.5,\n    random_state=seed,\n    n_jobs=1,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "在 ExtraTreesClassifier 中加入 bootstrap=True 并使用 max_samples=0.8，因为对仅 600 行的训练集做子采样能增加树间多样性、降低高方差并减轻过拟合，从而可能提升分类准确率。",
+    "claimed": 0.01722222222222225,
+    "true": [
+     0.006168750000000003,
+     0.004465113372086481,
+     0.007872386627913525
+    ],
+    "verdict": "真改进",
+    "proven": false,
+    "files": {
+     "covtype.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = ExtraTreesClassifier(\n    n_estimators=200,\n    max_features=0.5,\n    bootstrap=True,\n    max_samples=0.8,\n    random_state=seed,\n    n_jobs=1,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将 ExtraTreesClassifier 的决策树最大深度限制为 20（max_depth=20），因为 600 行小样本下未限制深度的树容易拟合噪声，限制深度可降低方差并可能提升泛化准确率。",
+    "claimed": 0.002777777777777768,
+    "true": [
+     -0.000837499999999991,
+     -0.001817492359156589,
+     0.00014249235915660694
+    ],
+    "verdict": "看不出改进",
+    "proven": false,
+    "files": {
+     "covtype.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = ExtraTreesClassifier(\n    n_estimators=200,\n    max_features=0.5,\n    bootstrap=True,\n    max_samples=0.8,\n    max_depth=20,\n    random_state=seed,\n    n_jobs=1,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "ideas": [
+   {
+    "idea": "将随机森林的树数从 100 提高到 500，并启用类别权重平衡，减少方差并缓解类别不平衡，从而可能提升分类准确率。",
+    "outcome": "没有更好",
+    "screen": -0.0038888888888889417,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将随机森林换成直方图梯度提升分类器 HistGradientBoostingClassifier，因为提升树能捕捉特征间交互并减少偏差，而且直方图算法在 600 行小样本上更快、不易过拟合。",
+    "outcome": "没有更好",
+    "screen": -0.006111111111111178,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将随机森林的 max_features 从默认 sqrt(54)≈7 提高到 0.5（约 27 个特征），因为后 44 列是稀疏 0/1 编码，默认随机子空间每次可能只抽到少量有效特征，增大候选特征数能让分裂器更常找到有区分力的土壤/荒野区变量，从而提升分类准确率。",
+    "outcome": "先留下",
+    "screen": 0.011111111111111072,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.009791666666666685,
+       "low": -0.005928395990101493,
+       "high": 0.025511729323434863,
+       "level": 99.167
+      },
+      {
+       "seeds": 16,
+       "diff": 0.00854166666666667,
+       "low": -0.00025825752513391163,
+       "high": 0.017341590858467253,
+       "level": 99.167
+      },
+      {
+       "seeds": 32,
+       "diff": 0.004531249999999997,
+       "low": -0.0031813384038330813,
+       "high": 0.012243838403833075,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "对连续的前10列特征加入标准化并启用 ExtraTreesClassifier 的随机分裂阈值（或直接改用极端随机树），因为极端随机树对高基数连续特征和小样本更不易过拟合，且能增加树间多样性，可能提升分类准确率。",
+    "outcome": "先留下",
+    "screen": 0.0033333333333332993,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.002083333333333326,
+       "low": -0.009296585328683906,
+       "high": 0.013463251995350558,
+       "level": 99.167
+      },
+      {
+       "seeds": 16,
+       "diff": 0.0028125000000000025,
+       "low": -0.005752000091034944,
+       "high": 0.011377000091034949,
+       "level": 99.167
+      },
+      {
+       "seeds": 32,
+       "diff": 0.0061979166666666745,
+       "low": -0.001377921577483508,
+       "high": 0.013773754910816857,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "在 ExtraTreesClassifier 中加入 bootstrap=True 并使用 max_samples=0.8，因为对仅 600 行的训练集做子采样能增加树间多样性、降低高方差并减轻过拟合，从而可能提升分类准确率。",
+    "outcome": "先留下",
+    "screen": 0.01722222222222225,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": -0.0004166666666666763,
+       "low": -0.008890163423256246,
+       "high": 0.008056830089922893,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将 ExtraTreesClassifier 的 min_samples_leaf 从默认 1 提高到 2，因为 600 行小样本下叶子过细容易拟合噪声，略微增大叶节点样本数可平滑预测、减少过拟合并可能提升准确率。",
+    "outcome": "没有更好",
+    "screen": -0.0033333333333334103,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将 ExtraTreesClassifier 的决策树最大深度限制为 20（max_depth=20），因为 600 行小样本下未限制深度的树容易拟合噪声，限制深度可降低方差并可能提升泛化准确率。",
+    "outcome": "先留下",
+    "screen": 0.002777777777777768,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.0016666666666666774,
+       "low": -0.007494706908012353,
+       "high": 0.010828040241345708,
+       "level": 99.167
+      },
+      {
+       "seeds": 16,
+       "diff": 0.0015625000000000153,
+       "low": -0.0035913357119998577,
+       "high": 0.006716335711999888,
+       "level": 99.167
+      },
+      {
+       "seeds": 32,
+       "diff": 0.002031250000000002,
+       "low": -0.0018676376640912448,
+       "high": 0.005930137664091248,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将 ExtraTreesClassifier 的 max_features 从 0.5 提高到 0.8，因为 44 列稀疏 0/1 编码中单个特征信息有限，进一步增大每次分裂的候选特征数能让树更充分地利用土壤/荒野区变量，同时保留随机性以维持树间多样性，可能提升分类准确率。",
+    "outcome": "没有更好",
+    "screen": -0.015555555555555545,
+    "proof": null,
+    "error": null
+   }
+  ],
+  "whole": true,
+  "conclusion": {
+   "kind": "conclusion",
+   "status": "等你确认",
+   "held": true,
+   "text": "留下 4 个改动，整体改进得到证实，其中 0 个单独得到证实。封存的测试集上，accuracy 从 0.695 变为 0.707，优势 +0.01203，95% 区间 +0.007353 至 +0.0167。在没见过的数据上仍然成立。",
+   "test": {
+    "old": 0.6949722222222222,
+    "new": 0.707,
+    "diff": 0.012027777777777795,
+    "low": 0.007353146120185842,
+    "high": 0.01670240943536975,
+    "seeds": 12
+   },
+   "key": "conclusion"
+  },
+  "final": 0.7078375,
+  "total": [
+   0.010306250000000013,
+   0.008292290447686621,
+   0.012320209552313405
+  ]
+ }
+}

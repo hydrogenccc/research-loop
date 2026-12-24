@@ -1,18 +1,50 @@
 # Research Loop Lab
 
-智能体交活之前的验收：**它说完成了，原始证据同意吗？**
+**让智能体整夜改代码、跑实验，早上只交给你经得起复验的改进。**
 
-把“A 比 B 好”的想法跑成一个站得住的结论：先登记计划，再分批跑实验，证据够了就停，不够就如实说不够，最后由人确认。
+“改一次、跑一次、涨了就留”会把运气当成改进。模拟 20 个想法、四分之一真的有用时，这样留下的改动有 47% 是假的；本项目标为“单独证实”的，假的不到 1%（[模拟](evaluation/EXPLORE_SIM.md)）。在 8 组真实训练代码上，“涨了就留”留下 24 个改动，6 个在新数据上看不出改进或反而变差；本项目单独证实 10 个，全部是真的，代价是多训练 5 到 25 倍（[真实对照](evaluation/EXPLORE_REAL.md)，含没赢的组）。
 
 需要 Python 3.11 以上和 [uv](https://docs.astral.sh/uv/)，在仓库根目录运行：
 
 ```bash
-uv sync --locked
-uv run --locked research-loop run examples/study_demo/plan.json   # 真的训练 20 次，约一秒
+uv sync --locked --extra demo
+uv run --locked research-loop run examples/study_demo/plan.json   # 比较两种方法，不用模型，约一秒
 uv run --locked research-loop-desk                                # 在页面里看过程、确认结论
 ```
 
-## 跑一项研究
+## 让智能体找改进
+
+目前只支持 macOS，需要 DeepSeek 密钥：复制 `.env.example` 为 `.env` 填好，然后运行：
+
+```bash
+export RESEARCH_MODEL_ENV="$PWD/.env"
+uv run --locked --extra demo research-loop explore examples/explore_demo/plan.json   # 手写数字，约两分钟
+```
+
+它会做这些事：
+
+1. **提想法**：模型每次改一处代码，跑不起来可以修一次。
+2. **快速挑选**：每个想法用同样的 3 个种子比较，更好就先留下，接着往上改。
+3. **换新种子复验**：先证实整体更好，再标明哪些改动单独得到证实。
+4. **打开封存的测试集**：只开一次，没通过就建议不采用。
+5. **等你决定**：你的文件不会被改动，用 `research-loop diff <编号>` 取出补丁。
+
+**换成你自己的代码**：照着[示例](examples/explore_demo)写一份 `plan.json`，指明允许修改哪些文件，再给三条命令：
+
+| 命令 | 做什么 | 谁写 |
+|---|---|---|
+| `prepare` | 按种子准备数据，答案单独存放 | 你，锁定不让改 |
+| `run` | 训练并输出预测 | 智能体可以改 |
+| `score` | 对照答案打分，最后一行输出 JSON | 你，锁定不让改 |
+
+- **隔离**：模型的代码不能联网、不能读你的文件和答案、不能启动别的程序。没有隔离环境时会拒绝运行。
+- **中断后接着跑**：`research-loop resume <编号>`，跑过的训练和问过的想法都不重复。
+- **会发出去什么**：允许修改的代码、计划里的说明、每个想法的结果和报错会发给 DeepSeek，数据文件不会。
+- **没有解决的**：你写的数据划分有没有泄漏，它查不出来；对同一份测试集反复开新探索，它也不会拦。更多取舍见[决策记录](docs/decisions/0006-explore.md)。
+
+## 比较两种方法
+
+已经有两个方法要比时，不需要模型改代码：先登记计划，再分批跑，证据够了就停，不够就如实说不够。
 
 把示例计划里的命令换成你自己的训练命令：
 
@@ -107,6 +139,8 @@ research-loop check <结果文件> --claim "A > B" --metric <指标> --reported 
 uv run --locked python -m unittest discover -s tests
 uv run --locked python evaluation/run_eval.py
 uv run --locked python evaluation/stopping.py
+uv run --locked python evaluation/explore_sim.py
+uv run --locked --extra demo python evaluation/explore_real.py run housing 0   # 先运行 data 下载数据；需要 DeepSeek，收费
 uv run --locked python evaluation/replication.py   # 需要联网下载数据
 uv run --locked python evaluation/writing_eval.py   # 需要 DeepSeek，收费
 ```

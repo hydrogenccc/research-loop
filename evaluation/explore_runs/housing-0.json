@@ -1,0 +1,377 @@
+{
+ "task": "housing",
+ "rep": 0,
+ "metric": "mae",
+ "original": 0.46631039081625014,
+ "greedy": {
+  "runs": 9,
+  "kept": [
+   {
+    "idea": "将随机森林的树数量从 100 增加到 300，以降低集成模型的方差，从而可能减少 MAE。",
+    "claimed": 0.002373098666666351,
+    "true": [
+     0.0020112033660415847,
+     0.0014422703718612625,
+     0.002580136360221907
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "housing.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = RandomForestRegressor(n_estimators=300, random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将随机森林的 max_features 从默认 1.0 改为 0.6，通过增加每次分裂的随机性来降低树间相关性、提升集成泛化能力，从而可能降低 MAE。",
+    "claimed": 0.008649706888888886,
+    "true": [
+     0.009043535615208306,
+     0.007177699214033675,
+     0.010909372016382937
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "housing.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = RandomForestRegressor(n_estimators=300, max_features=0.6, random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "加入特征工程：用经纬度构造到洛杉矶和旧金山的距离特征，因为加州房价与沿海大城市区位强相关，显式距离特征可帮助随机森林更有效地划分空间区域，从而可能降低 MAE。",
+    "claimed": 0.01327541311111119,
+    "true": [
+     0.017133966162500007,
+     0.016027462304559432,
+     0.01824047002044058
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "housing.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n\ndef add_features(x):\n    lat, lon = x[:, 6], x[:, 7]\n    # 到洛杉矶和旧金山的近似地理距离（经纬度欧氏距离）\n    d_la = np.sqrt((lat - 34.05) ** 2 + (lon - (-118.24)) ** 2)\n    d_sf = np.sqrt((lat - 37.77) ** 2 + (lon - (-122.42)) ** 2)\n    return np.column_stack([x, d_la, d_sf])\n\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\nmodel = RandomForestRegressor(n_estimators=300, max_features=0.6, random_state=seed, n_jobs=1)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "把目标变量 y 换成对数尺度训练并在预测后取指数还原（对房价这种右偏分布可压缩极端值影响、让树模型的分裂更关注相对误差），可能降低 MAE。",
+    "claimed": 0.013937260537952023,
+    "true": [
+     0.009141928628593884,
+     0.006971091901988922,
+     0.011312765355198845
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "housing.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n\ndef add_features(x):\n    lat, lon = x[:, 6], x[:, 7]\n    # 到洛杉矶和旧金山的近似地理距离（经纬度欧氏距离）\n    d_la = np.sqrt((lat - 34.05) ** 2 + (lon - (-118.24)) ** 2)\n    d_sf = np.sqrt((lat - 37.77) ** 2 + (lon - (-122.42)) ** 2)\n    return np.column_stack([x, d_la, d_sf])\n\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\n# 对目标做对数变换，压缩右偏分布中的极端高价影响\nlog_y_train = np.log(y_train)\n\nmodel = RandomForestRegressor(n_estimators=300, max_features=0.6, random_state=seed, n_jobs=1)\nmodel.fit(x_train, log_y_train)\npred = np.exp(model.predict(x_eval))\nnp.save(output_dir / \"pred.npy\", pred)\n"
+    }
+   },
+   {
+    "idea": "把随机森林换成梯度提升回归器（HistGradientBoostingRegressor），通过顺序拟合残差提升对非线性房价关系的精度，并保持对数目标训练，可能进一步降低 MAE。",
+    "claimed": 0.017698222350186865,
+    "true": [
+     0.012658871806753074,
+     0.009821390160940593,
+     0.015496353452565555
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "housing.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n\ndef add_features(x):\n    lat, lon = x[:, 6], x[:, 7]\n    # 到洛杉矶和旧金山的近似地理距离（经纬度欧氏距离）\n    d_la = np.sqrt((lat - 34.05) ** 2 + (lon - (-118.24)) ** 2)\n    d_sf = np.sqrt((lat - 37.77) ** 2 + (lon - (-122.42)) ** 2)\n    return np.column_stack([x, d_la, d_sf])\n\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\n# 对目标做对数变换，压缩右偏分布中的极端高价影响\nlog_y_train = np.log(y_train)\n\nmodel = HistGradientBoostingRegressor(\n    max_iter=300,\n    learning_rate=0.05,\n    max_leaf_nodes=31,\n    l2_regularization=1.0,\n    random_state=seed,\n)\nmodel.fit(x_train, log_y_train)\npred = np.exp(model.predict(x_eval))\nnp.save(output_dir / \"pred.npy\", pred)\n"
+    }
+   }
+  ],
+  "final": 0.41632088523715327,
+  "total": [
+   0.04998950557909686,
+   0.04652201184722014,
+   0.05345699931097357
+  ]
+ },
+ "guarded": {
+  "runs": 227,
+  "kept": [
+   {
+    "idea": "将随机森林换成梯度提升回归器（HistGradientBoostingRegressor），因为它对表格数据通常能更充分地拟合非线性关系并降低 MAE。",
+    "claimed": 0.03456615966819093,
+    "true": [
+     0.031327155879787204,
+     0.028857534823168694,
+     0.03379677693640572
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "housing.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingRegressor(random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "为 HistGradientBoostingRegressor 显式设置评估指标为绝对误差(loss='absolute_error')并适当增加迭代次数与学习率调优，因为 MAE 是目标指标，直接优化 L1 损失比默认平方误差更可能降低 MAE。",
+    "claimed": 0.03272601596729657,
+    "true": [
+     0.019238662940081766,
+     0.01615669007254126,
+     0.022320635807622273
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "housing.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingRegressor(\n    loss=\"absolute_error\",\n    learning_rate=0.05,\n    max_iter=400,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "为纬度和经度增加笛卡尔与距离型特征（交换 x/y 并构造平方、乘积、到海岸/城市中心的距离），因为房价受地理空间位置的非线性影响很强，树模型在旋转坐标轴上更易切分，有望降低 MAE。",
+    "claimed": 0.0025587165712254167,
+    "true": [
+     0.007068412593278117,
+     0.005818069384671555,
+     0.008318755801884679
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "housing.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n\ndef add_geo_features(x):\n    lat = x[:, 6]\n    lon = x[:, 7]\n    # 旋转后的坐标与平方项，便于树模型沿非线性方向切分\n    swap = lon\n    lat2 = lat * lat\n    lon2 = lon * lon\n    lat_lon = lat * lon\n    # 到常用加州沿海/城市参考点的近似距离特征\n    ref_lat, ref_lon = 34.05, -118.24\n    d_la = np.sqrt((lat - ref_lat) ** 2 + (lon - ref_lon) ** 2)\n    ref_lat2, ref_lon2 = 37.77, -122.42\n    d_sf = np.sqrt((lat - ref_lat2) ** 2 + (lon - ref_lon2) ** 2)\n    return np.column_stack([x, swap, lat2, lon2, lat_lon, d_la, d_sf])\n\n\nx_train_f = add_geo_features(x_train)\nx_eval_f = add_geo_features(x_eval)\n\nmodel = HistGradientBoostingRegressor(\n    loss=\"absolute_error\",\n    learning_rate=0.05,\n    max_iter=400,\n    random_state=seed,\n)\nmodel.fit(x_train_f, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval_f))\n"
+    }
+   },
+   {
+    "idea": "对目标 y 做对数变换后再训练并反变换预测，因为房价分布右偏，对数空间更接近对称且 L1 损失在不同价位上的相对误差更均衡，可能降低 MAE。",
+    "claimed": 0.0005985222418518066,
+    "true": [
+     0.0013228382819973517,
+     4.528151234448985e-05,
+     0.0026003950516502138
+    ],
+    "verdict": "真改进",
+    "proven": false,
+    "files": {
+     "housing.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n\ndef add_geo_features(x):\n    lat = x[:, 6]\n    lon = x[:, 7]\n    # 旋转后的坐标与平方项，便于树模型沿非线性方向切分\n    swap = lon\n    lat2 = lat * lat\n    lon2 = lon * lon\n    lat_lon = lat * lon\n    # 到常用加州沿海/城市参考点的近似距离特征\n    ref_lat, ref_lon = 34.05, -118.24\n    d_la = np.sqrt((lat - ref_lat) ** 2 + (lon - ref_lon) ** 2)\n    ref_lat2, ref_lon2 = 37.77, -122.42\n    d_sf = np.sqrt((lat - ref_lat2) ** 2 + (lon - ref_lon2) ** 2)\n    return np.column_stack([x, swap, lat2, lon2, lat_lon, d_la, d_sf])\n\n\nx_train_f = add_geo_features(x_train)\nx_eval_f = add_geo_features(x_eval)\n\nmodel = HistGradientBoostingRegressor(\n    loss=\"absolute_error\",\n    learning_rate=0.05,\n    max_iter=400,\n    random_state=seed,\n)\nmodel.fit(x_train_f, np.log1p(y_train))\npred = np.expm1(model.predict(x_eval_f))\nnp.save(output_dir / \"pred.npy\", pred)\n"
+    }
+   },
+   {
+    "idea": "加入基于 KNN 的局部房价均值特征（用训练集特征做标准化后对训练/评估样本取邻居均值），因为邻近街区房价高度相关，树模型难以从原始坐标直接泛化局部平滑关系，该特征可提供显式空间/特征邻域信号以降低 MAE。",
+    "claimed": 0.0006465963817200993,
+    "true": [
+     0.0026694080266267224,
+     0.0001753726534364391,
+     0.005163443399817006
+    ],
+    "verdict": "真改进",
+    "proven": false,
+    "files": {
+     "housing.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\nfrom sklearn.neighbors import NearestNeighbors\nfrom sklearn.preprocessing import StandardScaler\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n\ndef add_geo_features(x):\n    lat = x[:, 6]\n    lon = x[:, 7]\n    swap = lon\n    lat2 = lat * lat\n    lon2 = lon * lon\n    lat_lon = lat * lon\n    ref_lat, ref_lon = 34.05, -118.24\n    d_la = np.sqrt((lat - ref_lat) ** 2 + (lon - ref_lon) ** 2)\n    ref_lat2, ref_lon2 = 37.77, -122.42\n    d_sf = np.sqrt((lat - ref_lat2) ** 2 + (lon - ref_lon2) ** 2)\n    return np.column_stack([x, swap, lat2, lon2, lat_lon, d_la, d_sf])\n\n\ndef add_knn_features(x_train_f, x_eval_f, y, k):\n    scaler = StandardScaler()\n    train_scaled = scaler.fit_transform(x_train_f)\n    eval_scaled = scaler.transform(x_eval_f)\n    nn = NearestNeighbors(n_neighbors=min(k + 1, len(x_train_f)), algorithm=\"auto\")\n    nn.fit(train_scaled)\n    train_idx = nn.kneighbors(train_scaled, return_distance=False)\n    eval_idx = nn.kneighbors(eval_scaled, return_distance=False)\n\n    def neighbor_means(idx):\n        means = np.empty(len(idx), dtype=float)\n        for i, row in enumerate(idx):\n            neighbors = row[row != i] if i < len(x_train_f) else row\n            means[i] = np.mean(y[neighbors[:k]])\n        return means\n\n    train_mean = neighbor_means(train_idx)\n    eval_mean = neighbor_means(eval_idx)\n    return train_mean, eval_mean\n\n\nx_train_f = add_geo_features(x_train)\nx_eval_f = add_geo_features(x_eval)\n\ntr_knn, ev_knn = add_knn_features(\n    x_train_f, x_eval_f, np.log1p(y_train), k=10\n)\nx_train_f = np.column_stack([x_train_f, tr_knn])\nx_eval_f = np.column_stack([x_eval_f, ev_knn])\n\nmodel = HistGradientBoostingRegressor(\n    loss=\"absolute_error\",\n    learning_rate=0.05,\n    max_iter=400,\n    random_state=seed,\n)\nmodel.fit(x_train_f, np.log1p(y_train))\npred = np.expm1(model.predict(x_eval_f))\nnp.save(output_dir / \"pred.npy\", pred)\n"
+    }
+   },
+   {
+    "idea": "将 KNN 特征的邻居数从 10 增加到 25，因为更大的邻域能降低局部房价均值的方差并提升泛化，同时避免特征过于依赖个别近邻造成过拟合，从而有望降低 MAE。",
+    "claimed": 0.004181402683700319,
+    "true": [
+     0.0017437911403817147,
+     0.00024793392373423395,
+     0.0032396483570291956
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "housing.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\nfrom sklearn.neighbors import NearestNeighbors\nfrom sklearn.preprocessing import StandardScaler\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n\ndef add_geo_features(x):\n    lat = x[:, 6]\n    lon = x[:, 7]\n    swap = lon\n    lat2 = lat * lat\n    lon2 = lon * lon\n    lat_lon = lat * lon\n    ref_lat, ref_lon = 34.05, -118.24\n    d_la = np.sqrt((lat - ref_lat) ** 2 + (lon - ref_lon) ** 2)\n    ref_lat2, ref_lon2 = 37.77, -122.42\n    d_sf = np.sqrt((lat - ref_lat2) ** 2 + (lon - ref_lon2) ** 2)\n    return np.column_stack([x, swap, lat2, lon2, lat_lon, d_la, d_sf])\n\n\ndef add_knn_features(x_train_f, x_eval_f, y, k):\n    scaler = StandardScaler()\n    train_scaled = scaler.fit_transform(x_train_f)\n    eval_scaled = scaler.transform(x_eval_f)\n    nn = NearestNeighbors(n_neighbors=min(k + 1, len(x_train_f)), algorithm=\"auto\")\n    nn.fit(train_scaled)\n    train_idx = nn.kneighbors(train_scaled, return_distance=False)\n    eval_idx = nn.kneighbors(eval_scaled, return_distance=False)\n\n    def neighbor_means(idx):\n        means = np.empty(len(idx), dtype=float)\n        for i, row in enumerate(idx):\n            neighbors = row[row != i] if i < len(x_train_f) else row\n            means[i] = np.mean(y[neighbors[:k]])\n        return means\n\n    train_mean = neighbor_means(train_idx)\n    eval_mean = neighbor_means(eval_idx)\n    return train_mean, eval_mean\n\n\nx_train_f = add_geo_features(x_train)\nx_eval_f = add_geo_features(x_eval)\n\ntr_knn, ev_knn = add_knn_features(\n    x_train_f, x_eval_f, np.log1p(y_train), k=25\n)\nx_train_f = np.column_stack([x_train_f, tr_knn])\nx_eval_f = np.column_stack([x_eval_f, ev_knn])\n\nmodel = HistGradientBoostingRegressor(\n    loss=\"absolute_error\",\n    learning_rate=0.05,\n    max_iter=400,\n    random_state=seed,\n)\nmodel.fit(x_train_f, np.log1p(y_train))\npred = np.expm1(model.predict(x_eval_f))\nnp.save(output_dir / \"pred.npy\", pred)\n"
+    }
+   }
+  ],
+  "ideas": [
+   {
+    "idea": "将随机森林换成梯度提升回归器（HistGradientBoostingRegressor），因为它对表格数据通常能更充分地拟合非线性关系并降低 MAE。",
+    "outcome": "先留下",
+    "screen": 0.03456615966819093,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.044917039623358045,
+       "low": 0.03102472257102059,
+       "high": 0.0588093566756955,
+       "level": 99.444
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "为 HistGradientBoostingRegressor 显式设置评估指标为绝对误差(loss='absolute_error')并适当增加迭代次数与学习率调优，因为 MAE 是目标指标，直接优化 L1 损失比默认平方误差更可能降低 MAE。",
+    "outcome": "先留下",
+    "screen": 0.03272601596729657,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.02324424949100016,
+       "low": 0.00662858964869634,
+       "high": 0.03985990933330398,
+       "level": 99.444
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "为纬度和经度增加笛卡尔与距离型特征（交换 x/y 并构造平方、乘积、到海岸/城市中心的距离），因为房价受地理空间位置的非线性影响很强，树模型在旋转坐标轴上更易切分，有望降低 MAE。",
+    "outcome": "先留下",
+    "screen": 0.0025587165712254167,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.002972262843243742,
+       "low": -0.00459629629212008,
+       "high": 0.010540821978607564,
+       "level": 99.444
+      },
+      {
+       "seeds": 16,
+       "diff": 0.0038843170644216364,
+       "low": -0.00033232874926908493,
+       "high": 0.008100962878112357,
+       "level": 99.444
+      },
+      {
+       "seeds": 32,
+       "diff": 0.004955569478658732,
+       "low": 0.0012870144101681633,
+       "high": 0.008624124547149302,
+       "level": 99.444
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "加入房屋区域人口规模与家庭规模、房间数等构成的密度类衍生特征（如收入×房龄、每室人口、每户房间数），因为房价常由收入与空间拥挤度的交互决定，树模型可通过这些比值更直接地利用现有列。",
+    "outcome": "没有更好",
+    "screen": -0.0018141440901501826,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "对目标 y 做对数变换后再训练并反变换预测，因为房价分布右偏，对数空间更接近对称且 L1 损失在不同价位上的相对误差更均衡，可能降低 MAE。",
+    "outcome": "先留下",
+    "screen": 0.0005985222418518066,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.003138178583953724,
+       "low": -0.001472898491105391,
+       "high": 0.007749255659012839,
+       "level": 99.444
+      },
+      {
+       "seeds": 16,
+       "diff": 0.002254499868410531,
+       "low": -0.0017406343417400785,
+       "high": 0.006249634078561141,
+       "level": 99.444
+      },
+      {
+       "seeds": 32,
+       "diff": 0.001649036102928535,
+       "low": -0.0009559445360051442,
+       "high": 0.004254016741862214,
+       "level": 99.444
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "加入基于 KNN 的局部房价均值特征（用训练集特征做标准化后对训练/评估样本取邻居均值），因为邻近街区房价高度相关，树模型难以从原始坐标直接泛化局部平滑关系，该特征可提供显式空间/特征邻域信号以降低 MAE。",
+    "outcome": "先留下",
+    "screen": 0.0006465963817200993,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.00027491468617879544,
+       "low": -0.012887869325109965,
+       "high": 0.013437698697467556,
+       "level": 99.444
+      },
+      {
+       "seeds": 16,
+       "diff": -0.0037670026409473457,
+       "low": -0.012970058835628656,
+       "high": 0.005436053553733965,
+       "level": 99.444
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "把 KNN 局部房价特征改为对原始 y 取均值而非对 log1p(y) 取均值，因为目标是在原尺度上最小化 MAE，邻居均值直接估计原始价格更贴近最终误差且避免反变换带来的偏差。",
+    "outcome": "没有更好",
+    "screen": -0.0008726434062025223,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将 KNN 特征的邻居数从 10 增加到 25，因为更大的邻域能降低局部房价均值的方差并提升泛化，同时避免特征过于依赖个别近邻造成过拟合，从而有望降低 MAE。",
+    "outcome": "先留下",
+    "screen": 0.004181402683700319,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.002184445969057182,
+       "low": -0.006572914676321141,
+       "high": 0.010941806614435504,
+       "level": 99.444
+      },
+      {
+       "seeds": 16,
+       "diff": 0.0057272449502755104,
+       "low": -0.0017719289768390063,
+       "high": 0.013226418877390027,
+       "level": 99.444
+      },
+      {
+       "seeds": 32,
+       "diff": 0.0047670447499393795,
+       "low": 0.0008426838988831826,
+       "high": 0.008691405600995575,
+       "level": 99.444
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   }
+  ],
+  "whole": true,
+  "conclusion": {
+   "kind": "conclusion",
+   "status": "等你确认",
+   "held": true,
+   "text": "留下 6 个改动，整体改进得到证实，其中 4 个单独得到证实。封存的测试集上，mae 从 0.4419 变为 0.3801，优势 +0.06177，95% 区间 +0.05554 至 +0.06801。在没见过的数据上仍然成立。",
+   "test": {
+    "old": 0.44187179336666677,
+    "new": 0.3800980409928864,
+    "diff": 0.06177375237378032,
+    "low": 0.05554161310679801,
+    "high": 0.06800589164076262,
+    "seeds": 12
+   },
+   "key": "conclusion"
+  },
+  "final": 0.40294012195409723,
+  "total": [
+   0.06337026886215288,
+   0.05957443536397998,
+   0.06716610236032579
+  ]
+ }
+}

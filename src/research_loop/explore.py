@@ -1,0 +1,510 @@
+"""让智能体反复改代码找改进，交出来的结论经得起复验。
+
+探索时放手：每个想法用固定的几个种子快速比一下，更好就先留下，接着往上叠。
+汇报时从严：换一批没用过的种子，先证实“整体确实更好”，再逐个标明哪些改动单独得到证实。
+测试集封存到最后只开一次。模型只提想法和改代码；跑什么、留不留、何时停都由程序决定。
+"""
+
+from __future__ import annotations
+
+import difflib
+import hashlib
+import json
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import UTC, datetime
+from pathlib import Path
+from statistics import mean
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from research_loop import sandbox, study
+from research_loop.campaign import Artifact, Stage
+from research_loop.check import _number, interval
+from research_loop.record import recorder
+from research_loop.study import WAITING, StudyError, schedule
+
+ERROR_RATE = 0.05  # 证实的结论里，出现任何一个假改进的概率上限
+CONFIRM_START = 10_000  # 复验种子从这里开始，不和探索时用过的重复
+TEST_START = 90_000_000
+KEPT, DROPPED = "先留下", "没有更好"
+BROKEN, REPEATED, NO_ANSWER = "运行失败", "和试过的一样", "没有给出可用的改动"
+DEFAULTS = {"lower_is_better": False, "context": "", "readable": [], "ideas": 12,
+            "screen_seeds": 3, "first_seeds": 8, "max_seeds": 32, "test_seeds": 12, "timeout": 120, "workers": 4}
+COMMANDS = {"prepare": ("{input}", "{answer}", "{seed}", "{split}"), "run": ("{input}", "{output}", "{seed}"),
+            "score": ("{answer}", "{output}")}
+
+
+# ---------- 计划 ----------
+
+def _inside(folder, name):
+    path = (folder / name).resolve()
+    if not path.is_relative_to(folder) or not path.is_file():
+        raise StudyError(f"找不到 {name}，它必须在计划所在的文件夹里")
+    return path
+
+
+def load_plan(path):
+    path = Path(path).resolve()
+    try:
+        plan = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise StudyError(f"{path} 读不出来：{error}") from error
+    if not isinstance(plan, dict):
+        raise StudyError("计划必须是 JSON 对象")
+    unknown = set(plan) - {"goal", "metric", "editable", *COMMANDS, *DEFAULTS}
+    if unknown:
+        raise StudyError(f"不认识的字段：{'、'.join(sorted(unknown))}")
+    plan = DEFAULTS | plan
+    folder = path.parent
+    for name in ("goal", "metric"):
+        if not isinstance(plan.get(name), str) or not plan[name].strip():
+            raise StudyError(f"计划缺少 {name}")
+    if not isinstance(plan["context"], str) or not isinstance(plan["lower_is_better"], bool):
+        raise StudyError("context 必须是文字，lower_is_better 必须是 true 或 false")
+    for name in ("editable", "readable"):
+        if not isinstance(plan[name], list) or not all(isinstance(x, str) for x in plan[name]):
+            raise StudyError(f"{name} 要写成文件名数组")
+    if not plan["editable"]:
+        raise StudyError("editable 里至少要有一个允许修改的文件")
+    for name, marks in COMMANDS.items():
+        command = plan.get(name)
+        if not isinstance(command, list) or not command or not all(isinstance(x, str) for x in command):
+            raise StudyError(f"{name} 要写成命令数组")
+        missing = [m for m in marks if not any(m in part for part in command)]
+        if missing:
+            raise StudyError(f"{name} 里缺少 {'、'.join(missing)}")
+    if any("{answer}" in part for part in plan["run"]):
+        raise StudyError("run 里不能有 {answer}，智能体的代码不应该知道答案在哪")
+    for name, low in (("ideas", 1), ("screen_seeds", 2), ("first_seeds", 3), ("max_seeds", 3),
+                      ("test_seeds", 3), ("timeout", 1), ("workers", 1)):
+        if isinstance(plan[name], bool) or not isinstance(plan[name], int) or plan[name] < low:
+            raise StudyError(f"{name} 必须是不小于 {low} 的整数")
+    if plan["max_seeds"] < plan["first_seeds"] or plan["max_seeds"] > 10_000:
+        raise StudyError("max_seeds 不能小于 first_seeds，也不能超过 10000")
+    # 打分和准备数据的文件锁定：中途被改过就停下，不能换了题目接着跑。
+    locked = {part for name in ("prepare", "score") for part in plan[name] if (folder / part).is_file()}
+    overlap = locked & set(plan["editable"])
+    if overlap:
+        raise StudyError(f"{'、'.join(sorted(overlap))} 负责出题或打分，不能让智能体修改")
+    if not locked:
+        raise StudyError("prepare 和 score 里要写明计划文件夹里的脚本")
+    plan["locked"] = {name: _digest(_inside(folder, name).read_bytes())
+                      for name in sorted(locked | set(plan["readable"]))}
+    plan["folder"] = str(folder)
+    return plan, {name: _inside(folder, name).read_text(encoding="utf-8") for name in plan["editable"]}
+
+
+def _digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def code_id(files):
+    return _digest(json.dumps(files, sort_keys=True).encode())[:12]
+
+
+# ---------- 跑一次 ----------
+
+def _fill(command, **values):
+    values["python"] = sys.executable
+    out = []
+    for part in command:
+        for key, value in values.items():
+            part = part.replace("{" + key + "}", str(value))
+        out.append(part)
+    return out
+
+
+def run_once(plan, files, split, seed, isolated=True):
+    """出题、运行智能体的代码、打分。三步分开，只有中间一步是智能体的代码。"""
+    with TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        at = {name: root / name for name in ("code", "input", "answer", "output", "tmp")}
+        for path in at.values():
+            path.mkdir()
+        folder = Path(plan["folder"])
+        code, _, err, _ = sandbox.run(_fill(plan["prepare"], input=at["input"], answer=at["answer"], seed=seed,
+                                            split=split), folder, plan["timeout"], isolated=False)
+        if code != 0:
+            raise StudyError(f"准备数据失败：{(err or '超时').strip()[-500:]}")
+        sandbox.copy_files(folder, at["code"], plan["readable"])
+        for name, text in files.items():
+            (at["code"] / name).parent.mkdir(parents=True, exist_ok=True)
+            (at["code"] / name).write_text(text, encoding="utf-8")
+        code, _, err, seconds = sandbox.run(
+            _fill(plan["run"], input=at["input"], output=at["output"], seed=seed), at["code"], plan["timeout"],
+            readable=(at["input"],), writable=(at["output"], at["tmp"]), isolated=isolated)
+        row = {"status": "failed", "value": None, "seconds": seconds}
+        if code is None:
+            return row | {"error": f"超过 {plan['timeout']} 秒"}
+        if code:
+            return row | {"error": f"退出码 {code}：{err.strip()[-800:]}"}
+        # 打分程序看得到答案，所以输出里不能有指向别处的链接。
+        if any(p.is_symlink() or (p.is_file() and p.stat().st_nlink > 1) for p in at["output"].rglob("*")):
+            return row | {"error": "输出里有链接，不予打分"}
+        code, out, err, _ = sandbox.run(_fill(plan["score"], answer=at["answer"], output=at["output"]), folder,
+                                        plan["timeout"], isolated=False)
+        lines = out.strip().splitlines()
+        try:
+            result = json.loads(lines[-1]) if lines and code == 0 else None
+        except json.JSONDecodeError:
+            result = None
+        value = _number(result.get(plan["metric"])) if isinstance(result, dict) else None
+        if value is None:
+            return row | {"error": f"输出无法打分：{(err or out or '没有结果').strip()[-500:]}"}
+        return row | {"status": "ok", "value": value}
+
+
+# ---------- 提想法 ----------
+
+def check_proposal(answer, editable):
+    if not isinstance(answer.get("idea"), str) or not answer["idea"].strip():
+        raise ValueError("缺少 idea")
+    files = answer.get("files")
+    if not isinstance(files, dict) or not files or not all(isinstance(v, str) and v.strip() for v in files.values()):
+        raise ValueError("files 要写成 {文件名: 完整内容}")
+    outside = set(files) - set(editable)
+    if outside:
+        raise ValueError(f"不能修改 {'、'.join(sorted(outside))}")
+    for name, text in files.items():
+        if name.endswith(".py"):
+            try:
+                compile(text, name, "exec")
+            except (SyntaxError, ValueError) as error:
+                raise ValueError(f"{name} 有语法错误：{error}") from error
+
+
+def deepseek_propose(plan, files, history, broken, on_call):
+    """broken 是上一稿的 {idea, files, error}；没有就提新想法。"""
+    from research_loop.model import ask
+
+    better = "越低越好" if plan["lower_is_better"] else "越高越好"
+    prompt = (
+        f"你在改进一段机器学习代码。目标：{plan['goal']}\n指标 {plan['metric']}，{better}。\n{plan['context']}\n"
+        "每次只做一个改动，说清为什么可能有效。代码在隔离环境里运行，不能联网，只能用已有的库，"
+        f"单次不能超过 {plan['timeout']} 秒，只用一个线程。必须保留现有的命令行参数和输出格式。\n"
+        "返回 JSON：idea（一句中文，写明改了什么、为什么）和 files（对象，键是文件名，值是修改后的完整文件内容）。\n"
+        f"当前代码：{json.dumps(files, ensure_ascii=False)}\n"
+        f"试过的想法和结果：{json.dumps(history, ensure_ascii=False)}\n")
+    if broken:
+        prompt += (f"上一稿“{broken['idea']}”运行失败：{broken['error']}\n"
+                   f"上一稿代码：{json.dumps(broken['files'], ensure_ascii=False)}\n请修好它，不要换想法。")
+    else:
+        prompt += "请提出一个没试过的新改动。"
+    answer = ask(prompt, validate=lambda a: check_proposal(a, plan["editable"]), max_tokens=8000, on_call=on_call,
+                 temperature=1.0)
+    return {"idea": answer["idea"].strip(), "files": answer["files"]}
+
+
+# ---------- 判断 ----------
+
+def strictness(looks, tests):
+    """把允许的错误率平分给每个比较和每次查看，返回 interval() 用的倍数。"""
+    return 0.025 / (ERROR_RATE / tests / looks)
+
+
+class Lab:
+    """带记录的实验室：同一份代码、同一个种子只跑一次，中断后从记录里接着用。"""
+
+    def __init__(self, plan, journal, study_id, records, isolated=True, tell=lambda text: None):
+        self.plan, self.isolated, self.tell = plan, isolated, tell
+        self.save = recorder(journal, study_id, records[-1]["id"])
+        self.done, self.kept = {}, {}
+        for r in records:
+            c = r["content"]
+            if r["stage"] == Stage.EXECUTION:
+                self.done[c["code"], c["split"], c["seed"]] = c["row"]
+            elif "key" in c:
+                self.kept[c["key"]] = c
+
+    def once(self, stage, key, make):
+        """某一步只做一次。已有记录就直接用，保证续跑走同一条路。"""
+        if key not in self.kept:
+            content = make() | {"key": key}
+            self.save(stage, **content)
+            self.kept[key] = content
+        return self.kept[key]
+
+    def values(self, versions, split, seeds):
+        """并行跑几份代码在几个种子上的结果。返回每份代码的结果列表，已按方向换算成越大越好。"""
+        seeds = list(seeds)
+        jobs = {(code_id(files), split, seed): files for files in versions for seed in seeds}
+        todo = {key: files for key, files in jobs.items() if key not in self.done}
+        with ThreadPoolExecutor(min(self.plan["workers"], len(todo) or 1)) as pool:
+            running = {pool.submit(run_once, self.plan, files, split, key[2], self.isolated): key
+                       for key, files in todo.items()}
+            try:
+                for future in as_completed(running):
+                    code, _, seed = key = running[future]
+                    self.done[key] = row = future.result()
+                    self.save(Stage.EXECUTION, code=code, split=split, seed=seed, row=row)
+            except BaseException:
+                pool.shutdown(cancel_futures=True)
+                raise
+        sign = -1 if self.plan["lower_is_better"] else 1
+        rows = [[self.done[code_id(files), split, seed] for seed in seeds] for files in versions]
+        return [[None if r["value"] is None else sign * r["value"] for r in line] for line in rows], rows
+
+    def compare(self, new, old, seeds, looks):
+        """逐次查看，返回 (是否更好, 每次查看的结果, 失败原因)。"""
+        points, seen = schedule(self.plan), []
+        for point in points:
+            (a, b), rows = self.values((new, old), "dev", seeds[:point])
+            error = next((r["error"] for r in rows[0] + rows[1] if r["status"] != "ok"), None)
+            if error:
+                return False, seen, error
+            diff, low, high = interval(a, b, True, looks)
+            seen.append({"seeds": point, "diff": diff, "low": low, "high": high, "level": round(100 - 5 / looks, 3)})
+            if low > 0:
+                return True, seen, None
+            if diff <= 0:  # 已经看不出优势，不必花钱跑完。提前放弃不会增加假改进。
+                break
+        return False, seen, None
+
+
+# ---------- 流程 ----------
+
+def explore(journal, plan=None, files=None, study_id=None, propose=deepseek_propose, isolated=True,
+            tell=lambda text: None):
+    """开始或接着跑一次探索，返回编号。"""
+    if study_id is None:
+        _check_isolation(isolated)
+        study_id = str(uuid4())
+        journal.create_campaign(study_id, plan["goal"], datetime.now(UTC).isoformat())
+        journal.append_artifact(Artifact.create(study_id, Stage.QUESTION,
+                                                {"explore": plan, "files": files, "isolated": isolated}))
+    records = _records(journal, study_id)
+    start = records[0]["content"]
+    plan, original = start["explore"], start["files"]
+    if _conclusion(records):
+        raise StudyError("这次探索已经结束了")
+    _check_isolation(start["isolated"])
+    for name, digest in plan["locked"].items():
+        if _digest(_inside(Path(plan["folder"]), name).read_bytes()) != digest:
+            raise StudyError(f"{name} 在探索开始后被改过，结果前后不能比较。请新开一次探索")
+    lab = Lab(plan, journal, study_id, records, start["isolated"], tell)
+    looks, screen = schedule(plan), range(plan["screen_seeds"])
+    lab.once(Stage.EXPERIMENT_SPEC, "spec", lambda: {
+        "look_at": looks, "error_rate": ERROR_RATE,
+        "test": "封存到最后，只运行一次"})
+    (base,), rows = lab.values((original,), "dev", screen)
+    error = next((r["error"] for r in rows[0] if r["status"] != "ok"), None)
+    if error:
+        raise StudyError(f"原来的代码就跑不通，请先修好：{error}")
+    tell(f"原来的代码：{plan['metric']} {_shown(plan, mean(base)):.4g}")
+
+    chain, tried, history = [original], {code_id(original)}, []
+    for index in range(plan["ideas"]):
+        verdict, idea, used = _try(lab, propose, index, chain[-1], tried, history)
+        history.append({"想法": idea["idea"], "结果": verdict["outcome"],
+                        **({"平均变化": round(verdict["screen"], 5)} if verdict["screen"] is not None else {}),
+                        **({"错误": verdict["error"][-200:]} if verdict["error"] else {})})
+        if verdict["outcome"] == KEPT:
+            chain.append(used)
+        tell(f"{index + 1}. {idea['idea'][:60]}：{verdict['outcome']}")
+    proof = _confirm(lab, chain, looks) if len(chain) > 1 else None
+    lab.once(Stage.ANALYSIS, "conclusion", lambda: _finish(lab, chain, proof))
+    return study_id
+
+
+def _check_isolation(isolated):
+    if isolated and not sandbox.available():
+        raise StudyError("这台电脑没有可用的隔离环境（目前只支持 macOS），不能直接运行模型写的代码")
+
+
+def _shown(plan, value):
+    return -value if plan["lower_is_better"] else value
+
+
+def _try(lab, propose, index, best, tried, history):
+    """处理一个想法，返回 (判定, 提案, 完整代码)。跑不起来时让模型修一次。"""
+    plan, broken = lab.plan, None
+    for attempt in (1, 2):
+        def ask():
+            calls, started, error = [], time.monotonic(), None
+            try:
+                answer = propose(plan, best, history, broken, calls.append)
+                check_proposal(answer, plan["editable"])
+            except ValueError as problem:  # 格式一直不对只算这个想法作废，断网等故障要停下
+                answer, error = {"idea": "（没有给出可用的改动）", "files": {}}, str(problem)
+            # 模型常漏掉文件末尾的换行，补上，免得补丁里多出无关的改动。
+            files = {name: text if text.endswith("\n") else text + "\n" for name, text in answer["files"].items()}
+            # 修复稿沿用原来的想法，它自己的说明往往只讲修了哪里。
+            return {"kind": "idea", "index": index, "attempt": attempt,
+                    "idea": broken["idea"] if broken else answer["idea"], "files": files, "error": error, "base": code_id(best), "calls": calls,
+                    "seconds": round(time.monotonic() - started, 3)}
+        idea = lab.once(Stage.HYPOTHESES, f"idea-{index}-{attempt}", ask)
+        files = best | idea["files"]
+
+        def end(outcome, screen=None, error=None):
+            return lab.once(Stage.ANALYSIS, f"verdict-{index}", lambda: {
+                "kind": "verdict", "index": index, "outcome": outcome, "code": code_id(files), "screen": screen,
+                "error": error}), idea, files
+        if idea["error"]:
+            return end(NO_ANSWER, error=idea["error"])
+        if code_id(files) in tried:
+            return end(BROKEN, error=broken["error"]) if broken else end(REPEATED)
+        tried.add(code_id(files))
+        (new, old), rows = lab.values((files, best), "dev", range(plan["screen_seeds"]))
+        error = next((r["error"] for r in rows[0] if r["status"] != "ok"), None)
+        if error is None:
+            break
+        if attempt == 2:
+            return end(BROKEN, error=error)
+        broken = {"idea": idea["idea"], "files": idea["files"], "error": error}
+    change = mean(new) - mean(old)
+    return end(KEPT if change > 0 else DROPPED, change)
+
+
+def _confirm(lab, chain, looks):
+    """先比较最后的代码和原来的代码；证实了，再把每个留下的改动和它的前一版比。
+
+    整体没有证实就不再往下比。这样两层加起来，出现任何假改进的概率仍不超过 ERROR_RATE。
+    """
+    seeds = [CONFIRM_START + i for i in range(lab.plan["max_seeds"])]
+
+    def test(key, new, old, tests):
+        def make():
+            better, seen, error = lab.compare(new, old, seeds, strictness(len(looks), tests))
+            return {"kind": "proof", "proven": better, "looks": seen, "error": error}
+        return lab.once(Stage.ANALYSIS, key, make)
+
+    whole = test("proof-all", chain[-1], chain[0], 1)
+    lab.tell("整体" + ("得到证实" if whole["proven"] else "没有得到证实"))
+    if whole["proven"]:
+        if len(chain) == 2:  # 只有一个改动时，它就是整体
+            lab.once(Stage.ANALYSIS, "proof-1", lambda: {k: whole[k] for k in ("kind", "proven", "looks", "error")})
+        else:
+            for i in range(1, len(chain)):
+                step = test(f"proof-{i}", chain[i], chain[i - 1], len(chain) - 1)
+                lab.tell(f"第 {i} 个留下的改动：" + ("单独得到证实" if step["proven"] else "没有单独证实"))
+    return whole
+
+
+def _finish(lab, chain, proof):
+    """整体证实后才打开封存的测试集，只比较原来的代码和最后的代码。"""
+    plan, kept = lab.plan, len(chain) - 1
+    if not kept:
+        return {"kind": "conclusion", "status": "没有找到改进", "test": None,
+                "text": "没有找到更好的改动，测试集没有打开。"}
+    if not proof["proven"]:
+        why = f"复验时运行失败：{proof['error']}" if proof["error"] else "换一批种子后看不出优势"
+        return {"kind": "conclusion", "status": "没有找到改进", "test": None,
+                "text": f"探索时留下了 {kept} 个看起来更好的改动，但{why}，不建议采用。测试集没有打开。"}
+    proven = sum(lab.kept[f"proof-{i}"]["proven"] for i in range(1, kept + 1))
+    head = f"留下 {kept} 个改动，整体改进得到证实，其中 {proven} 个单独得到证实。"
+    (new, old), rows = lab.values((chain[-1], chain[0]), "test", range(TEST_START, TEST_START + plan["test_seeds"]))
+    error = next((r["error"] for r in rows[0] + rows[1] if r["status"] != "ok"), None)
+    if error:
+        return {"kind": "conclusion", "status": WAITING, "held": False, "test": None, "error": error,
+                "text": head + "但在封存的测试集上运行失败，不能确认效果。"}
+    diff, low, high = interval(new, old, True)
+    held = low > 0
+    return {"kind": "conclusion", "status": WAITING, "held": held,
+            "text": head + f"封存的测试集上，{plan['metric']} 从 {_shown(plan, mean(old)):.4g} 变为 "
+            f"{_shown(plan, mean(new)):.4g}，优势 {diff:+.4g}，95% 区间 {low:+.4g} 至 {high:+.4g}。"
+            + ("在没见过的数据上仍然成立。" if held else "在没见过的数据上不能确认有改进，建议不要采用。"),
+            "test": {"old": _shown(plan, mean(old)), "new": _shown(plan, mean(new)), "diff": diff, "low": low,
+                     "high": high, "seeds": plan["test_seeds"]}}
+
+
+# ---------- 查看和决定 ----------
+
+def _records(journal, study_id):
+    records = journal.list_artifacts(study_id)
+    if not records or "explore" not in records[0]["content"]:
+        raise StudyError(f"没有找到探索 {study_id}")
+    return records
+
+
+def _conclusion(records):
+    return next((r["content"] for r in records if r["content"].get("key") == "conclusion"), None)
+
+
+def diff_text(old, new):
+    """可以直接用 git apply 的改动。"""
+    out = []
+    for name in sorted(old):
+        if old[name] != new[name]:
+            for line in difflib.unified_diff(old[name].splitlines(True), new[name].splitlines(True),
+                                             f"a/{name}", f"b/{name}"):
+                out.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
+    return "".join(out)
+
+
+def overview(journal, study_id):
+    """每个想法改了什么、结果如何，以及最后的合并改动。只读。"""
+    records = _records(journal, study_id)
+    start = records[0]["content"]
+    plan, best = start["explore"], start["files"]
+    ideas, kept, runs = {}, [], [r["content"] for r in records if r["stage"] == Stage.EXECUTION]
+    calls, proofs = [], {}
+    for r in records:
+        c = r["content"]
+        if c.get("kind") == "idea":
+            calls += c["calls"]
+            files = best | c["files"]
+            ideas[c["index"]] = {"index": c["index"], "idea": c["idea"], "repaired": c["attempt"] > 1,
+                                 "diff": diff_text(best, files), "files": files, "outcome": "进行中", "proof": None}
+        elif c.get("kind") == "verdict":
+            item = ideas[c["index"]]
+            item |= {k: c[k] for k in ("outcome", "screen", "error")}
+            if c["outcome"] == KEPT:
+                best = item["files"]
+                kept.append(item)
+        elif c.get("kind") == "proof":
+            proofs[c["key"].removeprefix("proof-")] = {k: c[k] for k in ("proven", "looks", "error")}
+    for number, item in enumerate(kept, 1):
+        item["proof"] = proofs.get(str(number))
+    for item in ideas.values():
+        del item["files"]
+    end = _conclusion(records)
+    decision = next((r["content"] for r in records if r["stage"] == Stage.DECISION), None)
+    return {"study": study_id, "kind": "explore", "plan": plan, "isolated": start["isolated"],
+            "started": records[0]["created_at"], "look_at": schedule(plan), "ideas": list(ideas.values()),
+            "status": decision["decision"] if decision else end["status"] if end else "没有跑完",
+            "conclusion": end, "decision": decision, "diff": diff_text(start["files"], best),
+            "kept": len(kept), "proven": sum(bool(i["proof"] and i["proof"]["proven"]) for i in kept),
+            "whole": proofs.get("all"),
+            "runs": len(runs), "failed": sum(r["row"]["status"] != "ok" for r in runs),
+            "run_seconds": round(sum(r["row"]["seconds"] for r in runs), 1), "model_calls": len(calls),
+            "tokens": sum(c["input_tokens"] + c["output_tokens"] for c in calls)}
+
+
+def decide(journal, study_id, who, accept, reason):
+    """人决定是否采用。只记录，不会改动用户的代码。"""
+    if not who.strip() or not reason.strip():
+        raise StudyError("要写明是谁、为什么")
+    records = _records(journal, study_id)
+    end = _conclusion(records)
+    if end is None or end["status"] != WAITING:
+        raise StudyError("现在没有等你确认的结果")
+    if any(r["stage"] == Stage.DECISION for r in records):
+        raise StudyError("已经确认过了")
+    recorder(journal, study_id, records[-1]["id"])(
+        Stage.DECISION, author="human", who=who.strip(), reason=reason.strip(),
+        decision="采用" if accept else "不采用", conclusion=end["text"])
+
+
+# ---------- 两种研究共用的入口 ----------
+
+def _module(journal, study_id):
+    records = journal.list_artifacts(study_id)
+    return globals() if records and "explore" in records[0]["content"] else vars(study)
+
+
+def any_overview(journal, study_id):
+    return _module(journal, study_id)["overview"](journal, study_id)
+
+
+def any_decide(journal, study_id, who, accept, reason):
+    _module(journal, study_id)["decide"](journal, study_id, who, accept, reason)
+
+
+def list_studies(journal):
+    """所有比较和探索。早期演示留下的记录不算。"""
+    for item in journal.list_campaigns():
+        records = journal.list_artifacts(item["id"])
+        if records and {"plan", "explore"} & set(records[0]["content"]):
+            yield item, any_overview(journal, item["id"])

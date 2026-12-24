@@ -29,6 +29,9 @@ research-loop-desk = "research_loop.desk:main"
 mcp = [
     "mcp>=2.4.0",
 ]
+demo = [
+    "scikit-learn>=1.6",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

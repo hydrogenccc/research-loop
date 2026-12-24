@@ -1,0 +1,220 @@
+{
+ "task": "housing_tuned",
+ "rep": 1,
+ "metric": "mae",
+ "original": 0.39119615611110514,
+ "greedy": {
+  "runs": 9,
+  "kept": [
+   {
+    "idea": "将城市距离特征从欧氏坐标差改为地理球面近似距离（乘以经度余弦），更贴合实际空间距离，使树模型更准确划分城市影响范围，从而降低 MAE。",
+    "claimed": 0.0002638660842681495,
+    "true": [
+     -0.0022413234590079752,
+     -0.0028166573446838147,
+     -0.0016659895733321358
+    ],
+    "verdict": "反而变差",
+    "proven": null,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n# 加州主要城市坐标（纬度、经度），用于构造到城市中心的距离特征\ncities = np.array([\n    [34.05, -118.24],  # 洛杉矶\n    [37.77, -122.42],  # 旧金山\n    [32.72, -117.16],  # 圣迭戈\n    [37.34, -121.89],  # 圣何塞\n    [38.58, -121.49],  # 萨克拉门托\n])\n\ndef add_features(x):\n    lon = x[:, 6:7]\n    lat = x[:, 7:8]\n    # 经度方向按纬度余弦缩放，近似球面距离\n    cos_lat = np.cos(np.deg2rad(lat))\n    feats = [x]\n    for c_lat, c_lon in cities:\n        d_lat = lat - c_lat\n        d_lon = (lon - c_lon) * cos_lat\n        d = np.sqrt(d_lat ** 2 + d_lon ** 2)\n        feats.append(d)\n    feats.append(lat * lon)\n    feats.append(lat + lon)\n    return np.hstack(feats)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\nmodel = HistGradientBoostingRegressor(\n    max_iter=600,\n    learning_rate=0.03,\n    max_leaf_nodes=15,\n    l2_regularization=0.0,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "把现有城市距离特征改为对每个城市同时加入球面距离与径向/方位分量（距离乘以经度余弦缩放后的经纬差），让树模型能在距离之外更细地划分城市周边方向性房价梯度，预计降低 MAE。",
+    "claimed": 0.0045878305929332175,
+    "true": [
+     0.000686837450121705,
+     4.7423196493406286e-05,
+     0.0013262517037500037
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n# 加州主要城市坐标（纬度、经度），用于构造到城市中心的距离特征\ncities = np.array([\n    [34.05, -118.24],  # 洛杉矶\n    [37.77, -122.42],  # 旧金山\n    [32.72, -117.16],  # 圣迭戈\n    [37.34, -121.89],  # 圣何塞\n    [38.58, -121.49],  # 萨克拉门托\n])\n\ndef add_features(x):\n    lon = x[:, 6:7]\n    lat = x[:, 7:8]\n    # 经度方向按纬度余弦缩放，近似球面距离\n    cos_lat = np.cos(np.deg2rad(lat))\n    feats = [x]\n    for c_lat, c_lon in cities:\n        d_lat = lat - c_lat\n        d_lon = (lon - c_lon) * cos_lat\n        d = np.sqrt(d_lat ** 2 + d_lon ** 2)\n        feats.append(d)\n        # 在距离之外显式提供缩放后的经向与纬向偏移，帮助树模型区分城市周边方向性梯度\n        feats.append(d_lon)\n        feats.append(d_lat)\n    feats.append(lat * lon)\n    feats.append(lat + lon)\n    return np.hstack(feats)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\nmodel = HistGradientBoostingRegressor(\n    max_iter=600,\n    learning_rate=0.03,\n    max_leaf_nodes=15,\n    l2_regularization=0.0,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将训练目标改为 y 的对数并预测后取指数还原，因为房价近似右偏分布，对数目标能缓解大误差并让树模型更稳定地拟合相对误差，预计降低 MAE。",
+    "claimed": 0.020559893700337006,
+    "true": [
+     0.009492480521969653,
+     0.007448737048211714,
+     0.011536223995727592
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n# 加州主要城市坐标（纬度、经度），用于构造到城市中心的距离特征\ncities = np.array([\n    [34.05, -118.24],  # 洛杉矶\n    [37.77, -122.42],  # 旧金山\n    [32.72, -117.16],  # 圣迭戈\n    [37.34, -121.89],  # 圣何塞\n    [38.58, -121.49],  # 萨克拉门托\n])\n\ndef add_features(x):\n    lon = x[:, 6:7]\n    lat = x[:, 7:8]\n    # 经度方向按纬度余弦缩放，近似球面距离\n    cos_lat = np.cos(np.deg2rad(lat))\n    feats = [x]\n    for c_lat, c_lon in cities:\n        d_lat = lat - c_lat\n        d_lon = (lon - c_lon) * cos_lat\n        d = np.sqrt(d_lat ** 2 + d_lon ** 2)\n        feats.append(d)\n        # 在距离之外显式提供缩放后的经向与纬向偏移，帮助树模型区分城市周边方向性梯度\n        feats.append(d_lon)\n        feats.append(d_lat)\n    feats.append(lat * lon)\n    feats.append(lat + lon)\n    return np.hstack(feats)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\n# 房价近似右偏，使用对数目标训练以稳定拟合相对误差\nlog_y_train = np.log(y_train)\n\nmodel = HistGradientBoostingRegressor(\n    max_iter=600,\n    learning_rate=0.03,\n    max_leaf_nodes=15,\n    l2_regularization=0.0,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, log_y_train)\npred = np.exp(model.predict(x_eval))\nnp.save(output_dir / \"pred.npy\", pred)\n"
+    }
+   },
+   {
+    "idea": "用训练集上基于 y_train 的分位数区间对预测值做裁剪（如 1%–99% 分位数），因为房价分布右偏且树模型可能外推极端值，裁剪能消除少量极端预测误差以降低 MAE。",
+    "claimed": 0.002169541937337205,
+    "true": [
+     0.002700783468843275,
+     0.002363605611067858,
+     0.0030379613266186918
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n# 加州主要城市坐标（纬度、经度），用于构造到城市中心的距离特征\ncities = np.array([\n    [34.05, -118.24],  # 洛杉矶\n    [37.77, -122.42],  # 旧金山\n    [32.72, -117.16],  # 圣迭戈\n    [37.34, -121.89],  # 圣何塞\n    [38.58, -121.49],  # 萨克拉门托\n])\n\ndef add_features(x):\n    lon = x[:, 6:7]\n    lat = x[:, 7:8]\n    # 经度方向按纬度余弦缩放，近似球面距离\n    cos_lat = np.cos(np.deg2rad(lat))\n    feats = [x]\n    for c_lat, c_lon in cities:\n        d_lat = lat - c_lat\n        d_lon = (lon - c_lon) * cos_lat\n        d = np.sqrt(d_lat ** 2 + d_lon ** 2)\n        feats.append(d)\n        # 在距离之外显式提供缩放后的经向与纬向偏移，帮助树模型区分城市周边方向性梯度\n        feats.append(d_lon)\n        feats.append(d_lat)\n    feats.append(lat * lon)\n    feats.append(lat + lon)\n    return np.hstack(feats)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\n# 房价近似右偏，使用对数目标训练以稳定拟合相对误差\nlog_y_train = np.log(y_train)\n\nmodel = HistGradientBoostingRegressor(\n    max_iter=600,\n    learning_rate=0.03,\n    max_leaf_nodes=15,\n    l2_regularization=0.0,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, log_y_train)\npred = np.exp(model.predict(x_eval))\n\n# 用训练标签的分位数裁剪极端预测，减少右偏分布下的过大误差\nlo, hi = np.quantile(y_train, [0.01, 0.99])\npred = np.clip(pred, lo, hi)\n\nnp.save(output_dir / \"pred.npy\", pred)\n"
+    }
+   }
+  ],
+  "final": 0.38055737812917845,
+  "total": [
+   0.010638777981926657,
+   0.008656139782398268,
+   0.012621416181455045
+  ]
+ },
+ "guarded": {
+  "runs": 123,
+  "kept": [
+   {
+    "idea": "为 HistGradientBoostingRegressor 增加 max_features=0.7 的列采样，减少树之间的相关性并降低过拟合，从而可能降低 MAE。",
+    "claimed": 0.002545088164306819,
+    "true": [
+     0.006006767149745469,
+     0.005176303668183296,
+     0.006837230631307642
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n# 加州主要城市坐标（纬度、经度），用于构造到城市中心的距离特征\ncities = np.array([\n    [34.05, -118.24],  # 洛杉矶\n    [37.77, -122.42],  # 旧金山\n    [32.72, -117.16],  # 圣迭戈\n    [37.34, -121.89],  # 圣何塞\n    [38.58, -121.49],  # 萨克拉门托\n])\n\ndef add_features(x):\n    lon = x[:, 6:7]\n    lat = x[:, 7:8]\n    feats = [x]\n    for c_lat, c_lon in cities:\n        d = np.sqrt((lat - c_lat) ** 2 + (lon - c_lon) ** 2)\n        feats.append(d)\n    feats.append(lat * lon)\n    feats.append(lat + lon)\n    return np.hstack(feats)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\nmodel = HistGradientBoostingRegressor(\n    max_iter=600,\n    learning_rate=0.03,\n    max_leaf_nodes=15,\n    l2_regularization=0.0,\n    max_features=0.7,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将经纬度与目标变量做对数变换外的稳定特征构造：加入住房密度相关比值（人口/平均房间数）和房间卧室差（平均房间数-平均卧室数），这两者刻画家庭居住拥挤度与房间结构，可能与房价中位数非线性相关，且现有特征中未显式表达。",
+    "claimed": 0.0016175553803690068,
+    "true": [
+     -0.0010420381314714927,
+     -0.0020201712242313846,
+     -6.390503871160072e-05
+    ],
+    "verdict": "反而变差",
+    "proven": false,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n# 加州主要城市坐标（纬度、经度），用于构造到城市中心的距离特征\ncities = np.array([\n    [34.05, -118.24],  # 洛杉矶\n    [37.77, -122.42],  # 旧金山\n    [32.72, -117.16],  # 圣迭戈\n    [37.34, -121.89],  # 圣何塞\n    [38.58, -121.49],  # 萨克拉门托\n])\n\ndef add_features(x):\n    lon = x[:, 6:7]\n    lat = x[:, 7:8]\n    feats = [x]\n    for c_lat, c_lon in cities:\n        d = np.sqrt((lat - c_lat) ** 2 + (lon - c_lon) ** 2)\n        feats.append(d)\n    feats.append(lat * lon)\n    feats.append(lat + lon)\n    # 房间与卧室差、人口与房间数比值，刻画居住拥挤度/房间结构\n    rooms = x[:, 2:3]\n    bedrooms = x[:, 3:4]\n    population = x[:, 4:5]\n    feats.append(rooms - bedrooms)\n    feats.append(population / np.maximum(rooms, 1.0))\n    return np.hstack(feats)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\nmodel = HistGradientBoostingRegressor(\n    max_iter=600,\n    learning_rate=0.03,\n    max_leaf_nodes=15,\n    l2_regularization=0.0,\n    max_features=0.7,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "ideas": [
+   {
+    "idea": "将城市距离特征改为经纬度缩放后的欧氏距离（按 cos(纬度) 修正经度），使物理距离更准确，从而提升基于位置的房价预测精度。",
+    "outcome": "没有更好",
+    "screen": -0.0023872208669477035,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将随机森林回归器替换为 HistGradientBoostingRegressor，利用更稳健的树集成降低噪声和过拟合，从而降低 MAE。",
+    "outcome": "没有更好",
+    "screen": -0.025116571021902956,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "为 HistGradientBoostingRegressor 增加 max_features=0.7 的列采样，减少树之间的相关性并降低过拟合，从而可能降低 MAE。",
+    "outcome": "先留下",
+    "screen": 0.002545088164306819,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.005506853340647738,
+       "low": 0.0017343343842818005,
+       "high": 0.009279372297013675,
+       "level": 98.333
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "为 HistGradientBoostingRegressor 开启 early_stopping 并设置 validation_fraction=0.15，利用内部验证集自动选择迭代轮数，减少在 600 行小训练集上的过拟合，从而降低 MAE。",
+    "outcome": "没有更好",
+    "screen": -0.0146445077413217,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "把直方图梯度提升树的 max_leaf_nodes 从 15 降到 7，增强浅层树的偏差约束，减少 600 行小训练集上的过拟合，从而可能降低 MAE。",
+    "outcome": "没有更好",
+    "screen": -0.004187841241239276,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将经纬度与目标变量做对数变换外的稳定特征构造：加入住房密度相关比值（人口/平均房间数）和房间卧室差（平均房间数-平均卧室数），这两者刻画家庭居住拥挤度与房间结构，可能与房价中位数非线性相关，且现有特征中未显式表达。",
+    "outcome": "先留下",
+    "screen": 0.0016175553803690068,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.0015139315848413312,
+       "low": -0.0016468388070422662,
+       "high": 0.004674701976724928,
+       "level": 98.333
+      },
+      {
+       "seeds": 16,
+       "diff": 0.0005937920635737774,
+       "low": -0.0017899783470929857,
+       "high": 0.0029775624742405405,
+       "level": 98.333
+      },
+      {
+       "seeds": 32,
+       "diff": 0.0005522681479966183,
+       "low": -0.001125230152018853,
+       "high": 0.0022297664480120894,
+       "level": 98.333
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将 HistGradientBoostingRegressor 的 min_samples_leaf 从默认 20 提高到 30，以在 600 行小训练集上加强叶节点样本约束、减少过拟合，从而可能降低 MAE。",
+    "outcome": "没有更好",
+    "screen": -0.002709939257640015,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "加入目标编码式的经纬度二维分箱均值特征（基于训练集计算各网格的目标均值并回填），让树模型直接利用局部地理均价信息，可能降低空间位置带来的误差。",
+    "outcome": "没有更好",
+    "screen": -5.846423902472475e-05,
+    "proof": null,
+    "error": null
+   }
+  ],
+  "whole": true,
+  "conclusion": {
+   "kind": "conclusion",
+   "status": "等你确认",
+   "held": false,
+   "text": "留下 2 个改动，整体改进得到证实，其中 1 个单独得到证实。封存的测试集上，mae 从 0.392 变为 0.3898，优势 +0.002186，95% 区间 -8.438e-05 至 +0.004456。在没见过的数据上不能确认有改进，建议不要采用。",
+   "test": {
+    "old": 0.3920015116560469,
+    "new": 0.38981550375955515,
+    "diff": 0.0021860078964917734,
+    "low": -8.438448439602401e-05,
+    "high": 0.004456400277379571,
+    "seeds": 12
+   },
+   "key": "conclusion"
+  },
+  "final": 0.39119615611110514,
+  "total": null
+ }
+}

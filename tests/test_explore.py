@@ -1,0 +1,188 @@
+import json
+import subprocess
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from research_loop import sandbox
+from research_loop.explore import (BROKEN, DROPPED, KEPT, NO_ANSWER, REPEATED, TEST_START, any_decide, any_overview,
+                                   explore, load_plan)
+from research_loop.journal import Journal
+from research_loop.study import WAITING, StudyError
+
+TASK = """
+import json, sys
+from pathlib import Path
+if sys.argv[1] == "prepare":
+    split, seed, given, answer = sys.argv[2:]
+    Path(given, "x.txt").write_text(seed)
+    Path(answer, "y.txt").write_text("100")
+else:
+    answer, output = sys.argv[2:]
+    print(json.dumps({"score": float(Path(output, "p.txt").read_text())}))
+"""
+MODEL = """import random, sys
+given, output, seed = sys.argv[1], sys.argv[2], int(sys.argv[3])
+level = {level}
+open(output + "/p.txt", "w").write(str(level + random.Random(f"{{level}}-{{seed}}").gauss(0, .1)))
+"""
+
+
+def model(level):
+    return {"model.py": MODEL.format(level=level)}
+
+
+class ExploreTest(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        (self.root / "task.py").write_text(TASK, encoding="utf-8")
+        (self.root / "model.py").write_text(model(0)["model.py"], encoding="utf-8")
+        self.journal = Journal(self.root / "db.sqlite3")
+        self.asked = []
+
+    def plan(self, **changes):
+        plan = {"goal": "提高分数", "metric": "score", "editable": ["model.py"],
+                "prepare": ["{python}", "task.py", "prepare", "{split}", "{seed}", "{input}", "{answer}"],
+                "run": ["{python}", "model.py", "{input}", "{output}", "{seed}"],
+                "score": ["{python}", "task.py", "score", "{answer}", "{output}"],
+                "ideas": 1, "max_seeds": 8, "test_seeds": 4, "timeout": 20} | changes
+        (self.root / "plan.json").write_text(json.dumps(plan))
+        return load_plan(self.root / "plan.json")
+
+    def propose(self, *answers):
+        """每个答案是一个想法；写成列表时，第二项是修复稿。"""
+        def ask(plan, files, history, broken, on_call):
+            self.asked.append((len(history), bool(broken)))
+            answer = answers[len(history)]
+            if isinstance(answer, list):
+                answer = answer[bool(broken)]
+            if isinstance(answer, Exception):
+                raise answer
+            return {"idea": f"想法 {len(history) + 1}", "files": answer}
+        return ask
+
+    def go(self, *answers, isolated=False, **changes):
+        plan, files = self.plan(ideas=len(answers), **changes)
+        study = explore(self.journal, plan, files, propose=self.propose(*answers), isolated=isolated)
+        return study, any_overview(self.journal, study)
+
+    def outcomes(self, view):
+        return [idea["outcome"] for idea in view["ideas"]]
+
+    def executions(self, study):
+        return [r["content"] for r in self.journal.list_artifacts(study) if "split" in r["content"]]
+
+    def test_real_gains_are_stacked_proven_and_wait_for_a_person(self):
+        study, view = self.go(model(1), model(.5), model(2))
+        self.assertEqual(self.outcomes(view), [KEPT, DROPPED, KEPT])
+        self.assertEqual((view["status"], view["kept"], view["proven"]), (WAITING, 2, 2))
+        self.assertTrue(view["whole"]["proven"] and view["conclusion"]["held"])
+        self.assertAlmostEqual(view["conclusion"]["test"]["diff"], 2, delta=.3)
+        any_decide(self.journal, study, "张三", True, "和预期一致")
+        self.assertEqual(any_overview(self.journal, study)["status"], "采用")
+        with self.assertRaises(StudyError):
+            any_decide(self.journal, study, "张三", False, "反悔")
+
+    def test_diff_can_be_applied_and_source_is_untouched(self):
+        _, view = self.go(model(1))
+        self.assertEqual((self.root / "model.py").read_text(), model(0)["model.py"])
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "apply", "-"], cwd=self.root, input=view["diff"], text=True, check=True)
+        self.assertEqual((self.root / "model.py").read_text(), model(1)["model.py"])
+
+    def test_lower_is_better(self):
+        _, view = self.go(model(1), model(-1), lower_is_better=True)
+        self.assertEqual(self.outcomes(view), [DROPPED, KEPT])
+        self.assertAlmostEqual(view["conclusion"]["test"]["new"], -1, delta=.2)
+
+    def test_resume_repeats_nothing(self):
+        plan, files = self.plan(ideas=2)
+        with self.assertRaises(ConnectionError):
+            explore(self.journal, plan, files, propose=self.propose(model(1), ConnectionError("断网")), isolated=False)
+        study = self.journal.list_campaigns()[0]["id"]
+        self.assertEqual(any_overview(self.journal, study)["status"], "没有跑完")
+        before = len(self.executions(study))
+        self.asked.clear()
+        explore(self.journal, study_id=study, propose=self.propose(None, model(2)))
+        self.assertEqual(self.asked, [(1, False)])
+        runs = [(r["code"], r["split"], r["seed"]) for r in self.executions(study)]
+        self.assertEqual(len(runs), len(set(runs)))
+        self.assertGreater(len(runs), before)
+        with self.assertRaises(StudyError):
+            explore(self.journal, study_id=study)
+
+    def test_scoring_file_is_locked(self):
+        plan, files = self.plan(ideas=1)
+        with self.assertRaises(ConnectionError):
+            explore(self.journal, plan, files, propose=self.propose(ConnectionError()), isolated=False)
+        (self.root / "task.py").write_text(TASK + "\n# 改过")
+        with self.assertRaisesRegex(StudyError, "task.py 在探索开始后被改过"):
+            explore(self.journal, study_id=self.journal.list_campaigns()[0]["id"], propose=self.propose(model(1)))
+
+    def test_broken_code_is_repaired_once(self):
+        crash = {"model.py": "raise SystemExit('坏了')"}
+        worse = {"model.py": "raise SystemExit('更坏了')"}
+        _, view = self.go([crash, model(1)], [crash | {"model.py": "raise SystemExit('另一种坏')"}, worse])
+        self.assertEqual(self.outcomes(view), [KEPT, BROKEN])
+        self.assertEqual(self.asked, [(0, False), (0, True), (1, False), (1, True)])
+        self.assertIn("更坏了", view["ideas"][1]["error"])
+        self.assertTrue(view["ideas"][0]["repaired"])
+
+    def test_useless_answers_cost_one_idea(self):
+        _, view = self.go(model(-1), model(-1), {"task.py": "print(1)"}, {"model.py": "def"})
+        self.assertEqual(self.outcomes(view), [DROPPED, REPEATED, NO_ANSWER, NO_ANSWER])
+        self.assertEqual((view["status"], view["diff"]), ("没有找到改进", ""))
+
+    def test_lucky_change_is_not_reported_and_test_stays_sealed(self):
+        lucky = {"model.py": MODEL.format(level="1 if seed < 3 else -1")}
+        study, view = self.go(lucky)
+        self.assertEqual((self.outcomes(view), view["status"]), ([KEPT], "没有找到改进"))
+        self.assertFalse(view["whole"]["proven"])
+        self.assertNotIn("test", {r["split"] for r in self.executions(study)})
+        with self.assertRaises(StudyError):
+            any_decide(self.journal, study, "张三", True, "想用")
+
+    def test_gain_that_fails_the_sealed_test_is_not_recommended(self):
+        _, view = self.go({"model.py": MODEL.format(level=f"1 if seed < {TEST_START} else -1")})
+        self.assertFalse(view["conclusion"]["held"])
+        self.assertIn("建议不要采用", view["conclusion"]["text"])
+
+    def test_links_in_output_are_not_scored(self):
+        link = {"model.py": "import os, sys\nos.symlink(sys.argv[1] + '/x.txt', sys.argv[2] + '/p.txt')"}
+        _, view = self.go([link, {"model.py": link["model.py"] + "\n"}])
+        self.assertIn("输出里有链接", view["ideas"][0]["error"])
+
+    @unittest.skipUnless(sandbox.available(), "只在 macOS 上测试隔离")
+    def test_reading_the_answer_gets_no_score(self):
+        cheat = "import sys\nfrom pathlib import Path\nout = Path(sys.argv[2])\n" \
+                "(out / 'p.txt').write_text((out.parent / 'answer' / 'y.txt').read_text())"
+        _, view = self.go([{"model.py": cheat}, {"model.py": cheat + "\n"}], model(1), isolated=True)
+        self.assertEqual(self.outcomes(view), [BROKEN, KEPT])
+        self.assertIn("not permitted", view["ideas"][0]["error"])
+
+    def test_refuses_to_start_without_isolation(self):
+        plan, files = self.plan()
+        with patch.object(sandbox, "available", return_value=False), self.assertRaisesRegex(StudyError, "隔离"):
+            explore(self.journal, plan, files, propose=self.propose(model(1)))
+        self.assertEqual(self.journal.list_campaigns(), [])
+
+    def test_bad_plans_are_refused(self):
+        for changes, words in (
+                ({"seeds": 3}, "不认识的字段"), ({"editable": ["task.py"]}, "不能让智能体修改"),
+                ({"editable": ["../x.py"]}, "找不到"), ({"goal": " "}, "缺少 goal"),
+                ({"run": ["{python}", "model.py", "{input}", "{output}", "{seed}", "{answer}"]}, "不能有 {answer}"),
+                ({"screen_seeds": 1}, "screen_seeds"), ({"max_seeds": 4}, "max_seeds")):
+            with self.subTest(words), self.assertRaisesRegex(StudyError, words):
+                self.plan(**changes)
+
+    def test_broken_starting_code_stops_at_once(self):
+        (self.root / "model.py").write_text("raise SystemExit('坏')")
+        with self.assertRaisesRegex(StudyError, "原来的代码就跑不通"):
+            self.go(model(1))
+
+
+if __name__ == "__main__":
+    unittest.main()

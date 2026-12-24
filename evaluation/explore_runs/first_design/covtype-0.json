@@ -1,0 +1,178 @@
+{
+ "task": "covtype",
+ "rep": 0,
+ "metric": "accuracy",
+ "original": 0.6975312499999999,
+ "greedy": {
+  "runs": 9,
+  "kept": [
+   {
+    "idea": "将随机森林的基学习器改为 ExtraTreesClassifier，因为它通过随机分裂阈值增加多样性、降低方差，通常在中小样本表格分类任务上提升准确率。",
+    "claimed": 0.021666666666666612,
+    "true": [
+     -0.0060249999999999835,
+     -0.00891509232789297,
+     -0.003134907672106998
+    ],
+    "verdict": "反而变差",
+    "files": {
+     "covtype.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = ExtraTreesClassifier(n_estimators=100, random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "对连续的前 10 列特征增加标准化处理并同时保留原始特征（ColumnTransformer 将 StandardScaler 与原始列合并），因为树模型无法显式利用特征的尺度关系，而标准化副本可为数值型地形变量提供更连续的分裂信息，可能提升分类准确率。",
+    "claimed": 0.011666666666666714,
+    "true": [
+     0.013024999999999995,
+     0.011135390510640657,
+     0.014914609489359333
+    ],
+    "verdict": "真改进",
+    "files": {
+     "covtype.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.compose import ColumnTransformer\nfrom sklearn.ensemble import ExtraTreesClassifier\nfrom sklearn.pipeline import Pipeline\nfrom sklearn.preprocessing import StandardScaler\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\npreprocess = ColumnTransformer(\n    [\n        (\"cont_std\", StandardScaler(), list(range(10))),\n        (\"pass\", \"passthrough\", list(range(54))),\n    ]\n)\n\nmodel = Pipeline(\n    [\n        (\"preprocess\", preprocess),\n        (\"clf\", ExtraTreesClassifier(n_estimators=100, random_state=seed)),\n    ]\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "final": 0.70453125
+ },
+ "guarded": {
+  "runs": 203,
+  "kept": [],
+  "ideas": [
+   {
+    "index": 0,
+    "outcome": "复验没通过",
+    "screen": 0.0016666666666665941,
+    "looks": [
+     {
+      "seeds": 8,
+      "diff": -0.004791666666666666,
+      "low": -0.01598183645356778,
+      "high": 0.0063985031202344455,
+      "level": 99.583
+     }
+    ],
+    "error": null,
+    "idea": "加入特征标准化并配合随机森林的 class_weight='balanced_subsample'，同时启用并行禁止与固定随机种子，以缓解类别不均衡并提升少数植被类别的识别。"
+   },
+   {
+    "index": 1,
+    "outcome": "复验没通过",
+    "screen": 0.005555555555555536,
+    "looks": [
+     {
+      "seeds": 8,
+      "diff": 0.005416666666666653,
+      "low": -0.004746379636077635,
+      "high": 0.015579712969410941,
+      "level": 99.583
+     },
+     {
+      "seeds": 16,
+      "diff": 0.004583333333333335,
+      "low": -0.0007157178218650502,
+      "high": 0.00988238448853172,
+      "level": 99.583
+     },
+     {
+      "seeds": 32,
+      "diff": 0.003229166666666672,
+      "low": -0.0003865808765557144,
+      "high": 0.006844914209889058,
+      "level": 99.583
+     }
+    ],
+    "error": null,
+    "idea": "将随机森林的 n_estimators 从 100 提高到 300 并设置 max_features='sqrt'，用更多树和更充分的特征子采样降低方差、提升分类稳定性和准确率。"
+   },
+   {
+    "index": 2,
+    "outcome": "初筛没通过",
+    "screen": 0.0,
+    "looks": [],
+    "error": null,
+    "idea": "将随机森林的默认节点分裂准则 gini 改为 entropy，利用信息增益抑制高基数连续特征偶然带来的不纯下降，可能提高多类别植被分类准确率。"
+   },
+   {
+    "index": 3,
+    "outcome": "复验没通过",
+    "screen": 0.006666666666666599,
+    "looks": [
+     {
+      "seeds": 8,
+      "diff": 0.0006249999999999867,
+      "low": -0.020775635317211827,
+      "high": 0.0220256353172118,
+      "level": 99.583
+     },
+     {
+      "seeds": 16,
+      "diff": 0.0019791666666666707,
+      "low": -0.008952269988539888,
+      "high": 0.012910603321873229,
+      "level": 99.583
+     },
+     {
+      "seeds": 32,
+      "diff": 0.0008854166666666802,
+      "low": -0.00545029193218227,
+      "high": 0.00722112526551563,
+      "level": 99.583
+     }
+    ],
+    "error": null,
+    "idea": "将随机森林的 max_features 从默认值改为较小比例（0.2），因为 54 个特征中后 44 个是高度稀疏的 0/1 编码，降低每次分裂的候选特征数可减少相关土壤/荒野哑变量对连续地形特征的遮蔽，提升树间多样性与泛化准确率。"
+   },
+   {
+    "index": 4,
+    "outcome": "复验没通过",
+    "screen": 0.01055555555555554,
+    "looks": [
+     {
+      "seeds": 8,
+      "diff": -0.0006249999999999867,
+      "low": -0.02648778920434074,
+      "high": 0.025237789204340767,
+      "level": 99.583
+     }
+    ],
+    "error": null,
+    "idea": "将随机森林的 bootstrap 参数设为 False，使用全数据集训练每棵树，因为 600 行样本且模型树较多，减少 bootstrap 带来的方差可能提升准确率。"
+   },
+   {
+    "index": 5,
+    "outcome": "初筛没通过",
+    "screen": -0.0022222222222222365,
+    "looks": [],
+    "error": null,
+    "idea": "将随机森林的 min_samples_leaf 设为 2，适度限制叶节点最小样本数，抑制 600 行小样本上的过拟合并提升泛化准确率。"
+   },
+   {
+    "index": 6,
+    "outcome": "复验没通过",
+    "screen": 0.007777777777777661,
+    "looks": [
+     {
+      "seeds": 8,
+      "diff": -0.004166666666666666,
+      "low": -0.02069326579436297,
+      "high": 0.012359932461029639,
+      "level": 99.583
+     }
+    ],
+    "error": null,
+    "idea": "改用极端随机树（ExtraTreesClassifier）替代随机森林，因其在节点分裂时随机选择阈值而非搜索最优阈值，可降低对 54 维混合特征的过拟合、增强树间多样性，从而可能提升小样本植被分类准确率。"
+   },
+   {
+    "index": 7,
+    "outcome": "初筛没通过",
+    "screen": -0.0033333333333334103,
+    "looks": [],
+    "error": null,
+    "idea": "将随机森林的 max_depth 设为 20 以限制树深度，在 600 行小样本、54 维混合特征上抑制完全生长树的过拟合，同时保持足够表达能力，可能提高分类准确率。"
+   }
+  ],
+  "conclusion": "没有找到经得起复验的改进，测试集没有打开。",
+  "final": 0.6975312499999999
+ }
+}

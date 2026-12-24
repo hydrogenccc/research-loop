@@ -1,0 +1,118 @@
+{
+ "task": "covtype",
+ "rep": 2,
+ "metric": "accuracy",
+ "original": 0.70124375,
+ "greedy": {
+  "runs": 9,
+  "kept": [
+   {
+    "idea": "将随机森林的 n_estimators 从 100 提高到 300，因为更多树能降低方差、提升森林植被分类的稳定性；同时设置 n_jobs=1 以符合单线程限制，并保留原有参数与输出格式。",
+    "claimed": 0.0033333333333334103,
+    "true": [
+     0.0014437499999999993,
+     0.00034040021324381565,
+     0.002547099786756183
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "covtype.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = RandomForestClassifier(n_estimators=300, random_state=seed, n_jobs=1)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "final": 0.7026875,
+  "total": [
+   0.0014437499999999993,
+   0.00034040021324381565,
+   0.002547099786756183
+  ]
+ },
+ "guarded": {
+  "runs": 91,
+  "kept": [
+   {
+    "idea": "将随机森林的 n_estimators 从 100 增加到 300，并在单线程、60 秒限制内用更多树降低预测方差，通常能提高分类准确率。",
+    "claimed": 0.01055555555555554,
+    "true": [
+     0.0014437499999999993,
+     0.00034040021324381565,
+     0.002547099786756183
+    ],
+    "verdict": "真改进",
+    "proven": false,
+    "files": {
+     "covtype.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = RandomForestClassifier(n_estimators=300, random_state=seed, n_jobs=1)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "ideas": [
+   {
+    "idea": "将随机森林默认的最大特征数 sqrt 改为 log2 以增加单棵树随机性、降低森林内树之间相关性，可能提升泛化准确率。",
+    "outcome": "没有更好",
+    "screen": -0.0011111111111111738,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将随机森林的 n_estimators 从 100 增加到 300，并在单线程、60 秒限制内用更多树降低预测方差，通常能提高分类准确率。",
+    "outcome": "先留下",
+    "screen": 0.01055555555555554,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将随机森林的 max_features 从 sqrt 改为 0.3（约 16/54 个特征），因为当前有较多 0/1 编码特征且 sqrt(54)≈7 可能过少，适度增加每次分裂的候选特征数可让树更准确地选择强特征、提升分类准确率，同时仍保持较好的树间多样性。",
+    "outcome": "没有更好",
+    "screen": -0.0016666666666667052,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "对后 44 列 0/1 编码特征按森林类型分层统计出现频率，把其中低方差/常启用的列先做筛选再训练随机森林，可减少独热编码噪声并让树更关注有区分力的特征，可能提升分类准确率。",
+    "outcome": "没有更好",
+    "screen": -0.010000000000000009,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将随机森林的 bootstrap 采样改为 max_samples=0.8 的子采样，利用更小的样本子集增加树间多样性并降低单树过拟合，可能提升泛化准确率，同时不改变树的数量以保持时间可控。",
+    "outcome": "没有更好",
+    "screen": -0.006111111111111178,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "在随机森林中加入 min_samples_leaf=2，略微增大叶节点最小样本数，抑制单样本叶子造成的过拟合，可能提升泛化准确率。",
+    "outcome": "没有更好",
+    "screen": -0.007222222222222241,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将随机森林中的 bootstrap 采样与特征采样后，改用 ExtraTreesClassifier 并设置 bootstrap=True 与 max_features='sqrt'，因为 ExtraTrees 在分裂点选择上引入额外随机性，可降低方差并在小样本上提升泛化准确率，同时单线程与树数不变，时间可控。",
+    "outcome": "没有更好",
+    "screen": -0.018888888888888955,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "增加随机森林的 n_estimators 到 600，进一步用更多树降低预测方差，在单线程和 60 秒限制内通常还能小幅提升分类准确率。",
+    "outcome": "没有更好",
+    "screen": -0.0022222222222222365,
+    "proof": null,
+    "error": null
+   }
+  ],
+  "whole": false,
+  "conclusion": {
+   "kind": "conclusion",
+   "status": "没有找到改进",
+   "test": null,
+   "text": "探索时留下了 1 个看起来更好的改动，但换一批种子后看不出优势，不建议采用。测试集没有打开。",
+   "key": "conclusion"
+  },
+  "final": 0.70124375,
+  "total": null
+ }
+}

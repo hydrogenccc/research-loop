@@ -87,7 +87,7 @@ function act(label, work, main) {
   return button;
 }
 const field = (label, input) => h("label", {}, label, input);
-const tone = v => ({"成立": "ok", "不成立": "bad"}[v] || "warn");
+const tone = v => ({"成立": "ok", "有改进": "ok", "不成立": "bad"}[v] || "warn");
 const num = x => String(Number(x.toPrecision(4)));
 
 // ---------- 研究 ----------
@@ -99,11 +99,11 @@ async function studies(id) {
     return;
   }
   const list = h("div", {class: "list"}, all.map(x => h("button", {type: "button", "data-id": x.id, onclick: () => open(x.id)},
-    h("b", {}, x.title), h("span", {class: "small " + (x.verdict ? tone(x.verdict) : "muted")}, x.verdict || "没有结论"), h("span", {class: "small muted"}, " · " + x.status))));
+    h("b", {}, x.title), h("span", {class: "small " + (x.verdict ? tone(x.verdict) : "muted")}, x.verdict || "没有结论"), x.status !== x.verdict && h("span", {class: "small muted"}, " · " + x.status))));
   async function open(id) {
     fail();
     list.querySelectorAll("button").forEach(b => b.setAttribute("aria-current", b.dataset.id === id));
-    try { detail.replaceChildren(study(await api("studies/" + id))); } catch (e) { fail(e); }
+    try { const v = await api("studies/" + id); detail.replaceChildren(v.kind === "explore" ? exploration(v) : study(v)); } catch (e) { fail(e); }
   }
   $main.replaceChildren(h("div", {class: "split"}, h("div", {}, list, h("div", {class: "actions"}, act("刷新", () => studies()))), detail));
   await open(id || all[0].id);
@@ -128,10 +128,44 @@ function looksChart(v) {
   return svg;
 }
 
-function study(v) {
-  const p = v.plan, end = v.conclusion, waiting = v.status === "等你确认";
+function decideForm(v, title) {
+  if (v.status !== "等你确认") return null;
   const name = h("input", {value: who, autocomplete: "name", oninput: e => who = e.target.value}), reason = h("input", {placeholder: "例如：和预期一致，数据划分没有问题"});
   const decide = accept => async () => { await api(`studies/${v.study}/decide`, {who, reason: reason.value, accept}); await studies(v.study); };
+  return h("div", {}, h("h2", {}, title), h("div", {class: "fields"}, field("你的名字", name), field("理由", reason)),
+    h("div", {class: "actions"}, act("采用", decide(true), true), act("不采用", decide(false))));
+}
+
+// 红色是删掉的行，绿色是新加的行。
+const diffView = text => h("pre", {}, text.trimEnd().split("\n").map(line => h("span", {class: /^\+(?!\+\+)/.test(line) ? "ok" : /^-(?!--)/.test(line) ? "bad" : ""}, line + "\n")));
+
+function exploration(v) {
+  const p = v.plan, end = v.conclusion, lower = p.lower_is_better, test = end?.test;
+  const change = i => i.screen ? `${i.screen > 0 ? "改善" : "变差"} ${num(Math.abs(i.screen))}` : "没有变化";
+  const proof = i => !i.proof ? "" : i.proof.proven ? h("span", {class: "ok"}, "单独证实") : h("span", {class: "muted"}, "没有单独证实");
+  const whole = v.whole && {looks: v.whole.looks.map(l => ({...l, verdict: l.low > 0 ? "成立" : "证据不足"}))};
+  return h("div", {class: "card"}, h("p", {class: "small muted", style: "margin:0"}, `探索 · ${p.metric}，${lower ? "越低越好" : "越高越好"}`), h("h1", {}, p.goal),
+    end ? h("p", {}, end.held ? h("strong", {class: "ok"}, "有改进") : h("strong", {class: "warn"}, "held" in end ? "不能确认有改进" : "没有找到改进"))
+      : h("div", {}, h("p", {class: "warn"}, "没有跑完，或正在跑。中断后在终端里运行下面的命令，跑过的不会重跑。"), h("pre", {}, `uv run --locked research-loop resume ${v.study}`)),
+    test && h("p", {class: "text"}, `${p.metric}：${num(test.old)} → `, h("strong", {}, num(test.new)), h("span", {class: "small muted"}, "（封存的测试集）")),
+    end && h("p", {}, end.text),
+    !v.isolated && h("p", {class: "small warn"}, "这次没有隔离，模型写的代码能读写这台电脑上的文件，也可能看到答案。"),
+    v.decision && h("p", {}, `${v.decision.who}决定${v.decision.decision}：${v.decision.reason}`),
+    decideForm(v, "是否采用这些改动"),
+    h("h2", {}, `试过的 ${v.ideas.length} 个想法`),
+    v.ideas.map(i => h("details", {}, h("summary", {}, `${i.index + 1}. ${i.idea} `, h("span", {class: "small " + (i.outcome === "先留下" ? "ok" : "muted")}, i.outcome), " ",
+      h("span", {class: "small"}, proof(i))),
+      h("p", {class: "small muted"}, i.screen != null && `${p.screen_seeds} 个种子初看${change(i)}。`, i.repaired && "第一稿跑不起来，模型修过一次。"),
+      i.error && h("pre", {}, i.error), i.diff && diffView(i.diff))),
+    whole && h("div", {}, h("h2", {}, "换新种子复验：最后的代码比原来的好多少"), looksChart(whole)),
+    v.diff && h("details", {}, h("summary", {}, "合并后的全部改动"), end?.held && h("p", {class: "small muted"}, "采用后，在计划所在的文件夹里把它交给 git apply："),
+      end?.held && h("pre", {}, `research-loop diff ${v.study} > 改动.patch\ngit apply 改动.patch`), diffView(v.diff)),
+    h("p", {class: "small muted", style: "margin-top:18px"}, `${v.runs} 次运行，${v.failed} 次失败，共 ${v.run_seconds} 秒；调用模型 ${v.model_calls} 次，${v.tokens} 个 token。`),
+    h("details", {}, h("summary", {}, "开始前登记的计划"), h("pre", {}, JSON.stringify(p, null, 2))));
+}
+
+function study(v) {
+  const p = v.plan, end = v.conclusion;
   const failed = v.runs.filter(r => r.row.status !== "ok"), problems = v.drafts.flatMap(d => d.problems);
   return h("div", {class: "card"}, h("p", {class: "small muted", style: "margin:0"}, `${p.claim} · ${p.metric}，${p.lower_is_better ? "越低越好" : "越高越好"}`), h("h1", {}, p.question),
     end ? h("p", {}, end.verdict ? h("strong", {class: tone(end.verdict)}, end.verdict) : h("strong", {class: "warn"}, "没有得出结论"))
@@ -140,8 +174,7 @@ function study(v) {
     end && h("p", {class: "text"}, end.text),
     problems.length > 0 && h("p", {class: "small muted"}, `模型写了 ${v.drafts.length} 稿，核对时发现：${problems.join("；")}。` + (end?.author === "model" ? "上面是改正后的版本。" : "上面改用了固定句式。")),
     v.decision && h("p", {}, `${v.decision.who}决定${v.decision.decision}：${v.decision.reason}`),
-    waiting && h("div", {}, h("h2", {}, "是否采用这个结论"), h("div", {class: "fields"}, field("你的名字", name), field("理由", reason)),
-      h("div", {class: "actions"}, act("采用", decide(true), true), act("不采用", decide(false)))),
+    decideForm(v, "是否采用这个结论"),
     v.looks.length > 0 && h("div", {}, h("h2", {}, `${p.methods[0]} 的优势`), looksChart(v),
       h("p", {class: "small muted"}, `运行前登记在 ${v.look_at.join("、")} 个种子时查看，所以每次用更严的 ${v.looks[0].level}% 区间。`)),
     failed.length > 0 && h("div", {}, h("h2", {}, `${failed.length} 次运行失败`), failed.map(r => h("div", {}, h("span", {class: "small"}, `${r.row.method}，种子 ${r.row.seed}`), h("pre", {}, r.row.error)))),

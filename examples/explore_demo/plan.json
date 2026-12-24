@@ -1,0 +1,11 @@
+{
+  "goal": "只有 300 张训练图片时，提高手写数字的识别准确率",
+  "metric": "accuracy",
+  "context": "输入 data.npz 里有 x_train（n×64，8×8 灰度图，取值 0 到 16）、y_train 和 x_eval。可以用 numpy 和 scikit-learn。",
+  "editable": ["model.py"],
+  "prepare": ["{python}", "task.py", "prepare", "{split}", "{seed}", "{input}", "{answer}"],
+  "run": ["{python}", "model.py", "{input}", "{output}", "{seed}"],
+  "score": ["{python}", "task.py", "score", "{answer}", "{output}"],
+  "ideas": 10,
+  "timeout": 60
+}

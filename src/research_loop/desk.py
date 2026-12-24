@@ -15,7 +15,8 @@ from tempfile import TemporaryDirectory
 from research_loop.check import ALIASES, CheckError, _flatten, _number, _pick, _rows, check
 from research_loop.check_report import as_html
 from research_loop.journal import Journal
-from research_loop.study import StudyError, decide, overview
+from research_loop.explore import any_decide, any_overview, list_studies
+from research_loop.study import StudyError
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_BODY = 20_000_000
@@ -80,20 +81,20 @@ def check_claim(body):
 
 def studies(journal):
     out = []
-    for item in journal.list_campaigns():
-        records = journal.list_artifacts(item["id"])
-        if records and "plan" in records[0]["content"]:
-            view = overview(journal, item["id"])
-            out.append({"id": item["id"], "title": item["title"], "status": view["status"],
-                        "verdict": (view["conclusion"] or {}).get("verdict")})
+    for item, view in list_studies(journal):
+        end = view["conclusion"] or {}
+        verdict = end.get("verdict")
+        if end and view.get("kind") == "explore":
+            verdict = "有改进" if end.get("held") else "不能确认" if "held" in end else "没有找到改进"
+        out.append({"id": item["id"], "title": item["title"], "status": view["status"], "verdict": verdict})
     return out
 
 
 def decide_study(journal, study_id, body):
     if not isinstance(body.get("accept"), bool):
         raise BadRequest("缺少决定")
-    decide(journal, study_id, _text(body, "who"), body["accept"], _text(body, "reason"))
-    return overview(journal, study_id)
+    any_decide(journal, study_id, _text(body, "who"), body["accept"], _text(body, "reason"))
+    return any_overview(journal, study_id)
 
 
 def handler(journal, port, token):
@@ -130,7 +131,7 @@ def handler(journal, port, token):
                 case ["api", "studies"]:
                     return studies(journal)
                 case ["api", "studies", study_id]:
-                    return overview(journal, study_id)
+                    return any_overview(journal, study_id)
             raise BadRequest("没有这个地址")
 
         def post(self, parts):

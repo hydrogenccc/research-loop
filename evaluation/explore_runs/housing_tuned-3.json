@@ -1,0 +1,304 @@
+{
+ "task": "housing_tuned",
+ "rep": 3,
+ "metric": "mae",
+ "original": 0.39069706059914605,
+ "greedy": {
+  "runs": 9,
+  "kept": [
+   {
+    "idea": "加入基于经纬度的分箱及旋转坐标特征，让树模型更容易用轴对齐分裂近似地理空间，从而降低误差。",
+    "claimed": 0.0014634187951358957,
+    "true": [
+     0.0012123963426726489,
+     0.000401184387465566,
+     0.002023608297879732
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\ncities = np.array([\n    [34.05, -118.24],\n    [37.77, -122.42],\n    [32.72, -117.16],\n    [37.34, -121.89],\n    [38.58, -121.49],\n])\n\ndef add_features(x):\n    lon = x[:, 6:7]\n    lat = x[:, 7:8]\n    feats = [x]\n    for c_lat, c_lon in cities:\n        d = np.sqrt((lat - c_lat) ** 2 + (lon - c_lon) ** 2)\n        feats.append(d)\n    feats.append(lat * lon)\n    feats.append(lat + lon)\n    rot1 = lat * 0.8 + lon * 0.6\n    rot2 = -lat * 0.6 + lon * 0.8\n    feats.append(rot1)\n    feats.append(rot2)\n    feats.append(np.round(lat * 2) / 2)\n    feats.append(np.round(lon * 2) / 2)\n    return np.hstack(feats)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\nmodel = HistGradientBoostingRegressor(\n    max_iter=600,\n    learning_rate=0.03,\n    max_leaf_nodes=15,\n    l2_regularization=0.0,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将特征列顺序改为先收入中位数等强预测特征、后地理派生特征，使直方图分裂在小样本上更稳定，可能降低 MAE。",
+    "claimed": 0.006737572548957627,
+    "true": [
+     0.005799993468171798,
+     0.0046332897619957005,
+     0.0069666971743478955
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\ncities = np.array([\n    [34.05, -118.24],\n    [37.77, -122.42],\n    [32.72, -117.16],\n    [37.34, -121.89],\n    [38.58, -121.49],\n])\n\ndef add_features(x):\n    lon = x[:, 7:8]\n    lat = x[:, 6:7]\n    core = x[:, :6]\n    geo = [lat, lon]\n    for c_lat, c_lon in cities:\n        d = np.sqrt((lat - c_lat) ** 2 + (lon - c_lon) ** 2)\n        geo.append(d)\n    geo.append(lat * lon)\n    geo.append(lat + lon)\n    rot1 = lat * 0.8 + lon * 0.6\n    rot2 = -lat * 0.6 + lon * 0.8\n    geo.append(rot1)\n    geo.append(rot2)\n    geo.append(np.round(lat * 2) / 2)\n    geo.append(np.round(lon * 2) / 2)\n    return np.hstack([core] + geo)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\nmodel = HistGradientBoostingRegressor(\n    max_iter=600,\n    learning_rate=0.03,\n    max_leaf_nodes=15,\n    l2_regularization=0.0,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "加入基于经纬度 k 近邻得到的局部目标均值特征（仅用训练集 KNN，评估集映射到训练邻居），因为房价具有强空间局部性，让模型直接获得邻域价格信号可能降低 MAE。",
+    "claimed": 0.021500686696375115,
+    "true": [
+     0.010797253038313298,
+     0.008720452719686819,
+     0.012874053356939778
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\nfrom sklearn.neighbors import KNeighborsRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\ncities = np.array([\n    [34.05, -118.24],\n    [37.77, -122.42],\n    [32.72, -117.16],\n    [37.34, -121.89],\n    [38.58, -121.49],\n])\n\ndef add_features(x):\n    lon = x[:, 7:8]\n    lat = x[:, 6:7]\n    core = x[:, :6]\n    geo = [lat, lon]\n    for c_lat, c_lon in cities:\n        d = np.sqrt((lat - c_lat) ** 2 + (lon - c_lon) ** 2)\n        geo.append(d)\n    geo.append(lat * lon)\n    geo.append(lat + lon)\n    rot1 = lat * 0.8 + lon * 0.6\n    rot2 = -lat * 0.6 + lon * 0.8\n    geo.append(rot1)\n    geo.append(rot2)\n    geo.append(np.round(lat * 2) / 2)\n    geo.append(np.round(lon * 2) / 2)\n    return np.hstack([core] + geo)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\n# Local spatial target features via KNN on lat/lon only.\nglobal_mean = float(np.mean(y_train))\ncoords_train = np.asarray(data[\"x_train\"][:, 6:8], dtype=float)\ncoords_eval = np.asarray(data[\"x_eval\"][:, 6:8], dtype=float)\n\n# For training rows, exclude the row itself using a small neighbor count + 1.\nknn_self = KNeighborsRegressor(n_neighbors=6, weights=\"distance\")\nknn_self.fit(coords_train, y_train)\nneighbor_preds = knn_self.predict(coords_train)\n# KNeighborsRegressor with 6 neighbors includes self; approximate leave-one-out\n# by dropping known self contribution where distance to self is zero.\n# Since distance weighting can make self dominate, use an explicit 5-neighbor fit\n# for each row through an augmented matrix formulation.\nall_coords = np.vstack([coords_train, coords_eval])\nlocal_train = np.zeros(len(coords_train), dtype=float)\nfor i in range(len(coords_train)):\n    d = np.sqrt(np.sum((coords_train - coords_train[i]) ** 2, axis=1))\n    d[i] = np.inf\n    idx = np.argpartition(d, 5)[:5]\n    w = 1.0 / (d[idx] + 1e-8)\n    local_train[i] = float(np.sum(w * y_train[idx]) / np.sum(w))\n\nlocal_eval = np.zeros(len(coords_eval), dtype=float)\nfor i in range(len(coords_eval)):\n    d = np.sqrt(np.sum((coords_train - coords_eval[i]) ** 2, axis=1))\n    idx = np.argpartition(d, 5)[:5]\n    w = 1.0 / (d[idx] + 1e-8)\n    local_eval[i] = float(np.sum(w * y_train[idx]) / np.sum(w))\n\nx_train = np.hstack([x_train, local_train[:, None], np.full((len(x_train), 1), global_mean)])\nx_eval = np.hstack([x_eval, local_eval[:, None], np.full((len(x_eval), 1), global_mean)])\n\nmodel = HistGradientBoostingRegressor(\n    max_iter=600,\n    learning_rate=0.03,\n    max_leaf_nodes=15,\n    l2_regularization=0.0,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将局部目标均值特征从 5 近邻改为同时加入 k=3 与 k=15 两个尺度的距离加权邻居均值，以同时捕捉街区级和城市级的空间价格信号，可能进一步降低 MAE。",
+    "claimed": 0.0022933987431764113,
+    "true": [
+     0.0004826988135329391,
+     -0.0010222358967419706,
+     0.0019876335238078486
+    ],
+    "verdict": "看不出改进",
+    "proven": null,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\ncities = np.array([\n    [34.05, -118.24],\n    [37.77, -122.42],\n    [32.72, -117.16],\n    [37.34, -121.89],\n    [38.58, -121.49],\n])\n\ndef add_features(x):\n    lon = x[:, 7:8]\n    lat = x[:, 6:7]\n    core = x[:, :6]\n    geo = [lat, lon]\n    for c_lat, c_lon in cities:\n        d = np.sqrt((lat - c_lat) ** 2 + (lon - c_lon) ** 2)\n        geo.append(d)\n    geo.append(lat * lon)\n    geo.append(lat + lon)\n    rot1 = lat * 0.8 + lon * 0.6\n    rot2 = -lat * 0.6 + lon * 0.8\n    geo.append(rot1)\n    geo.append(rot2)\n    geo.append(np.round(lat * 2) / 2)\n    geo.append(np.round(lon * 2) / 2)\n    return np.hstack([core] + geo)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\n# Local spatial target features via KNN on lat/lon only, at two scales.\nglobal_mean = float(np.mean(y_train))\ncoords_train = np.asarray(data[\"x_train\"][:, 6:8], dtype=float)\ncoords_eval = np.asarray(data[\"x_eval\"][:, 6:8], dtype=float)\n\ndef knn_local_targets(coords_train, coords_eval, y_train, k):\n    local_train = np.zeros(len(coords_train), dtype=float)\n    for i in range(len(coords_train)):\n        d = np.sqrt(np.sum((coords_train - coords_train[i]) ** 2, axis=1))\n        d[i] = np.inf\n        idx = np.argpartition(d, k)[:k]\n        w = 1.0 / (d[idx] + 1e-8)\n        local_train[i] = float(np.sum(w * y_train[idx]) / np.sum(w))\n\n    local_eval = np.zeros(len(coords_eval), dtype=float)\n    for i in range(len(coords_eval)):\n        d = np.sqrt(np.sum((coords_train - coords_eval[i]) ** 2, axis=1))\n        idx = np.argpartition(d, k)[:k]\n        w = 1.0 / (d[idx] + 1e-8)\n        local_eval[i] = float(np.sum(w * y_train[idx]) / np.sum(w))\n    return local_train, local_eval\n\nlocal_train_3, local_eval_3 = knn_local_targets(coords_train, coords_eval, y_train, 3)\nlocal_train_15, local_eval_15 = knn_local_targets(coords_train, coords_eval, y_train, 15)\n\nx_train = np.hstack([\n    x_train,\n    local_train_3[:, None],\n    local_train_15[:, None],\n    np.full((len(x_train), 1), global_mean),\n])\nx_eval = np.hstack([\n    x_eval,\n    local_eval_3[:, None],\n    local_eval_15[:, None],\n    np.full((len(x_eval), 1), global_mean),\n])\n\nmodel = HistGradientBoostingRegressor(\n    max_iter=600,\n    learning_rate=0.03,\n    max_leaf_nodes=15,\n    l2_regularization=0.0,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "加入 k=1 的最近邻目标值特征（精确邻居价格，对训练点用留一法避免自泄露），因为多数房价由紧邻样本强烈决定，在 k=3 之外补充最近邻信号可让模型捕捉更锐利的局部价格峰值并降低 MAE。",
+    "claimed": 0.0026044566386618784,
+    "true": [
+     -0.0015519530479698826,
+     -0.0026137053437155786,
+     -0.0004902007522241867
+    ],
+    "verdict": "反而变差",
+    "proven": null,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\ncities = np.array([\n    [34.05, -118.24],\n    [37.77, -122.42],\n    [32.72, -117.16],\n    [37.34, -121.89],\n    [38.58, -121.49],\n])\n\ndef add_features(x):\n    lon = x[:, 7:8]\n    lat = x[:, 6:7]\n    core = x[:, :6]\n    geo = [lat, lon]\n    for c_lat, c_lon in cities:\n        d = np.sqrt((lat - c_lat) ** 2 + (lon - c_lon) ** 2)\n        geo.append(d)\n    geo.append(lat * lon)\n    geo.append(lat + lon)\n    rot1 = lat * 0.8 + lon * 0.6\n    rot2 = -lat * 0.6 + lon * 0.8\n    geo.append(rot1)\n    geo.append(rot2)\n    geo.append(np.round(lat * 2) / 2)\n    geo.append(np.round(lon * 2) / 2)\n    return np.hstack([core] + geo)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\n# Local spatial target features via KNN on lat/lon only, at three scales.\nglobal_mean = float(np.mean(y_train))\ncoords_train = np.asarray(data[\"x_train\"][:, 6:8], dtype=float)\ncoords_eval = np.asarray(data[\"x_eval\"][:, 6:8], dtype=float)\n\ndef knn_local_targets(coords_train, coords_eval, y_train, k):\n    local_train = np.zeros(len(coords_train), dtype=float)\n    for i in range(len(coords_train)):\n        d = np.sqrt(np.sum((coords_train - coords_train[i]) ** 2, axis=1))\n        d[i] = np.inf\n        idx = np.argpartition(d, k)[:k]\n        w = 1.0 / (d[idx] + 1e-8)\n        local_train[i] = float(np.sum(w * y_train[idx]) / np.sum(w))\n\n    local_eval = np.zeros(len(coords_eval), dtype=float)\n    for i in range(len(coords_eval)):\n        d = np.sqrt(np.sum((coords_train - coords_eval[i]) ** 2, axis=1))\n        idx = np.argpartition(d, k)[:k]\n        w = 1.0 / (d[idx] + 1e-8)\n        local_eval[i] = float(np.sum(w * y_train[idx]) / np.sum(w))\n    return local_train, local_eval\n\nlocal_train_1, local_eval_1 = knn_local_targets(coords_train, coords_eval, y_train, 1)\nlocal_train_3, local_eval_3 = knn_local_targets(coords_train, coords_eval, y_train, 3)\nlocal_train_15, local_eval_15 = knn_local_targets(coords_train, coords_eval, y_train, 15)\n\nx_train = np.hstack([\n    x_train,\n    local_train_1[:, None],\n    local_train_3[:, None],\n    local_train_15[:, None],\n    np.full((len(x_train), 1), global_mean),\n])\nx_eval = np.hstack([\n    x_eval,\n    local_eval_1[:, None],\n    local_eval_3[:, None],\n    local_eval_15[:, None],\n    np.full((len(x_eval), 1), global_mean),\n])\n\nmodel = HistGradientBoostingRegressor(\n    max_iter=600,\n    learning_rate=0.03,\n    max_leaf_nodes=15,\n    l2_regularization=0.0,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "在 KNN 局部目标特征中加入 k=5 和 k=30 两个新尺度，补充细粒度与更大范围的邻域价格信号，可能进一步降低 MAE。",
+    "claimed": 0.005107718280259854,
+    "true": [
+     0.0007396150686443864,
+     -0.00025588738976176225,
+     0.0017351175270505352
+    ],
+    "verdict": "看不出改进",
+    "proven": null,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\ncities = np.array([\n    [34.05, -118.24],\n    [37.77, -122.42],\n    [32.72, -117.16],\n    [37.34, -121.89],\n    [38.58, -121.49],\n])\n\ndef add_features(x):\n    lon = x[:, 7:8]\n    lat = x[:, 6:7]\n    core = x[:, :6]\n    geo = [lat, lon]\n    for c_lat, c_lon in cities:\n        d = np.sqrt((lat - c_lat) ** 2 + (lon - c_lon) ** 2)\n        geo.append(d)\n    geo.append(lat * lon)\n    geo.append(lat + lon)\n    rot1 = lat * 0.8 + lon * 0.6\n    rot2 = -lat * 0.6 + lon * 0.8\n    geo.append(rot1)\n    geo.append(rot2)\n    geo.append(np.round(lat * 2) / 2)\n    geo.append(np.round(lon * 2) / 2)\n    return np.hstack([core] + geo)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\n# Local spatial target features via KNN on lat/lon only, at five scales.\nglobal_mean = float(np.mean(y_train))\ncoords_train = np.asarray(data[\"x_train\"][:, 6:8], dtype=float)\ncoords_eval = np.asarray(data[\"x_eval\"][:, 6:8], dtype=float)\n\ndef knn_local_targets(coords_train, coords_eval, y_train, k):\n    local_train = np.zeros(len(coords_train), dtype=float)\n    for i in range(len(coords_train)):\n        d = np.sqrt(np.sum((coords_train - coords_train[i]) ** 2, axis=1))\n        d[i] = np.inf\n        idx = np.argpartition(d, k)[:k]\n        w = 1.0 / (d[idx] + 1e-8)\n        local_train[i] = float(np.sum(w * y_train[idx]) / np.sum(w))\n\n    local_eval = np.zeros(len(coords_eval), dtype=float)\n    for i in range(len(coords_eval)):\n        d = np.sqrt(np.sum((coords_train - coords_eval[i]) ** 2, axis=1))\n        idx = np.argpartition(d, k)[:k]\n        w = 1.0 / (d[idx] + 1e-8)\n        local_eval[i] = float(np.sum(w * y_train[idx]) / np.sum(w))\n    return local_train, local_eval\n\nlocal_train_1, local_eval_1 = knn_local_targets(coords_train, coords_eval, y_train, 1)\nlocal_train_3, local_eval_3 = knn_local_targets(coords_train, coords_eval, y_train, 3)\nlocal_train_5, local_eval_5 = knn_local_targets(coords_train, coords_eval, y_train, 5)\nlocal_train_15, local_eval_15 = knn_local_targets(coords_train, coords_eval, y_train, 15)\nlocal_train_30, local_eval_30 = knn_local_targets(coords_train, coords_eval, y_train, 30)\n\nx_train = np.hstack([\n    x_train,\n    local_train_1[:, None],\n    local_train_3[:, None],\n    local_train_5[:, None],\n    local_train_15[:, None],\n    local_train_30[:, None],\n    np.full((len(x_train), 1), global_mean),\n])\nx_eval = np.hstack([\n    x_eval,\n    local_eval_1[:, None],\n    local_eval_3[:, None],\n    local_eval_5[:, None],\n    local_eval_15[:, None],\n    local_eval_30[:, None],\n    np.full((len(x_eval), 1), global_mean),\n])\n\nmodel = HistGradientBoostingRegressor(\n    max_iter=600,\n    learning_rate=0.03,\n    max_leaf_nodes=15,\n    l2_regularization=0.0,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "final": 0.37321705691578083,
+  "total": [
+   0.017480003683365188,
+   0.01556271669901029,
+   0.019397290667720085
+  ]
+ },
+ "guarded": {
+  "runs": 123,
+  "kept": [
+   {
+    "idea": "将模型损失改为绝对误差（loss='absolute_error'）以直接优化 mae 指标，因为当前默认平方误差对异常值更敏感，而评估指标是 mae。",
+    "claimed": 0.022395803551984284,
+    "true": [
+     0.017341999461783414,
+     0.01491620479500728,
+     0.01976779412855955
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n# 加州主要城市坐标（纬度、经度），用于构造到城市中心的距离特征\ncities = np.array([\n    [34.05, -118.24],  # 洛杉矶\n    [37.77, -122.42],  # 旧金山\n    [32.72, -117.16],  # 圣迭戈\n    [37.34, -121.89],  # 圣何塞\n    [38.58, -121.49],  # 萨克拉门托\n])\n\ndef add_features(x):\n    lon = x[:, 6:7]\n    lat = x[:, 7:8]\n    feats = [x]\n    for c_lat, c_lon in cities:\n        d = np.sqrt((lat - c_lat) ** 2 + (lon - c_lon) ** 2)\n        feats.append(d)\n    feats.append(lat * lon)\n    feats.append(lat + lon)\n    return np.hstack(feats)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\nmodel = HistGradientBoostingRegressor(\n    loss=\"absolute_error\",\n    max_iter=600,\n    learning_rate=0.03,\n    max_leaf_nodes=15,\n    l2_regularization=0.0,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将 max_iter 从 600 提高到 1000 并保持 learning_rate=0.03，让绝对误差损失下的提升过程有更多轮次收敛，可能进一步降低 MAE。",
+    "claimed": 0.0023290263126731214,
+    "true": [
+     0.0012809147211074498,
+     0.0010475236124735385,
+     0.001514305829741361
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n# 加州主要城市坐标（纬度、经度），用于构造到城市中心的距离特征\ncities = np.array([\n    [34.05, -118.24],  # 洛杉矶\n    [37.77, -122.42],  # 旧金山\n    [32.72, -117.16],  # 圣迭戈\n    [37.34, -121.89],  # 圣何塞\n    [38.58, -121.49],  # 萨克拉门托\n])\n\ndef add_features(x):\n    lon = x[:, 6:7]\n    lat = x[:, 7:8]\n    feats = [x]\n    for c_lat, c_lon in cities:\n        d = np.sqrt((lat - c_lat) ** 2 + (lon - c_lon) ** 2)\n        feats.append(d)\n    feats.append(lat * lon)\n    feats.append(lat + lon)\n    return np.hstack(feats)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\nmodel = HistGradientBoostingRegressor(\n    loss=\"absolute_error\",\n    max_iter=1000,\n    learning_rate=0.03,\n    max_leaf_nodes=15,\n    l2_regularization=0.0,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将 max_leaf_nodes 从 15 提高到 31，因为当前 600 行小样本在绝对误差损失和 1000 轮提升下仍有欠拟合可能，增加叶子数可提升对特征交互（尤其地理位置与收入）的拟合能力。",
+    "claimed": 0.00026813526293634204,
+    "true": [
+     -0.0014973756586324203,
+     -0.0024733873250571427,
+     -0.000521363992207698
+    ],
+    "verdict": "反而变差",
+    "proven": false,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n# 加州主要城市坐标（纬度、经度），用于构造到城市中心的距离特征\ncities = np.array([\n    [34.05, -118.24],  # 洛杉矶\n    [37.77, -122.42],  # 旧金山\n    [32.72, -117.16],  # 圣迭戈\n    [37.34, -121.89],  # 圣何塞\n    [38.58, -121.49],  # 萨克拉门托\n])\n\ndef add_features(x):\n    lon = x[:, 6:7]\n    lat = x[:, 7:8]\n    feats = [x]\n    for c_lat, c_lon in cities:\n        d = np.sqrt((lat - c_lat) ** 2 + (lon - c_lon) ** 2)\n        feats.append(d)\n    feats.append(lat * lon)\n    feats.append(lat + lon)\n    return np.hstack(feats)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\nmodel = HistGradientBoostingRegressor(\n    loss=\"absolute_error\",\n    max_iter=1000,\n    learning_rate=0.03,\n    max_leaf_nodes=31,\n    l2_regularization=0.0,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将 max_iter 从 1000 提高到 2000 并保持 learning_rate=0.03，因为绝对误差损失下当前模型可能仍未收敛，更多提升轮次可能进一步降低 MAE。",
+    "claimed": 0.0005846661497038164,
+    "true": [
+     0.0006738085806983748,
+     0.0005046808232296245,
+     0.0008429363381671251
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "housing_tuned.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n# 加州主要城市坐标（纬度、经度），用于构造到城市中心的距离特征\ncities = np.array([\n    [34.05, -118.24],  # 洛杉矶\n    [37.77, -122.42],  # 旧金山\n    [32.72, -117.16],  # 圣迭戈\n    [37.34, -121.89],  # 圣何塞\n    [38.58, -121.49],  # 萨克拉门托\n])\n\ndef add_features(x):\n    lon = x[:, 6:7]\n    lat = x[:, 7:8]\n    feats = [x]\n    for c_lat, c_lon in cities:\n        d = np.sqrt((lat - c_lat) ** 2 + (lon - c_lon) ** 2)\n        feats.append(d)\n    feats.append(lat * lon)\n    feats.append(lat + lon)\n    return np.hstack(feats)\n\nx_train = add_features(x_train)\nx_eval = add_features(x_eval)\n\nmodel = HistGradientBoostingRegressor(\n    loss=\"absolute_error\",\n    max_iter=2000,\n    learning_rate=0.03,\n    max_leaf_nodes=31,\n    l2_regularization=0.0,\n    early_stopping=False,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "ideas": [
+   {
+    "idea": "将距离特征改为城市中心的相对坐标差并加入地理聚类距离的倒数，使模型能更好捕捉城市周边房价的平滑衰减。",
+    "outcome": "没有更好",
+    "screen": -0.0006181266609140978,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "在保持其余超参数不变的前提下，将早停关闭改为使用 10% 验证集进行早停，避免 600 行小训练集上的过拟合从而降低评估误差。",
+    "outcome": "没有更好",
+    "screen": -0.0011448122214207657,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "加入纬度、经度各自按训练集分位数分箱得到的邻域目标均值特征（用训练集 K 折外编码避免泄漏），让树模型更直接地利用位置与房价的空间关系，因为加州房价对地理位置高度敏感。",
+    "outcome": "没有更好",
+    "screen": 0.0,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将模型损失改为绝对误差（loss='absolute_error'）以直接优化 mae 指标，因为当前默认平方误差对异常值更敏感，而评估指标是 mae。",
+    "outcome": "先留下",
+    "screen": 0.022395803551984284,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.02412132547988141,
+       "low": 0.01585793166863295,
+       "high": 0.032384719291129876,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将 max_iter 从 600 提高到 1000 并保持 learning_rate=0.03，让绝对误差损失下的提升过程有更多轮次收敛，可能进一步降低 MAE。",
+    "outcome": "先留下",
+    "screen": 0.0023290263126731214,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.0013315846170659992,
+       "low": -0.0006347987951750701,
+       "high": 0.0032979680293070686,
+       "level": 99.167
+      },
+      {
+       "seeds": 16,
+       "diff": 0.001274463388014034,
+       "low": 0.00037675362854267056,
+       "high": 0.0021721731474853975,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将 max_leaf_nodes 从 15 提高到 31，因为当前 600 行小样本在绝对误差损失和 1000 轮提升下仍有欠拟合可能，增加叶子数可提升对特征交互（尤其地理位置与收入）的拟合能力。",
+    "outcome": "先留下",
+    "screen": 0.00026813526293634204,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": -0.0019610240860016004,
+       "low": -0.007834323065139918,
+       "high": 0.0039122748931367185,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将 max_iter 从 1000 提高到 2000 并保持 learning_rate=0.03，因为绝对误差损失下当前模型可能仍未收敛，更多提升轮次可能进一步降低 MAE。",
+    "outcome": "先留下",
+    "screen": 0.0005846661497038164,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.0004800762561376348,
+       "low": -0.0002238146255839795,
+       "high": 0.0011839671378592492,
+       "level": 99.167
+      },
+      {
+       "seeds": 16,
+       "diff": 0.0007331088373198485,
+       "low": 3.337774646196105e-05,
+       "high": 0.001432839928177736,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将学习率从 0.03 提高到 0.05 并将 max_iter 从 2000 降到 1200，因为 600 行小样本下更多轮次低学习率收益已递减，略高学习率可在保持收敛的同时减少过拟合与运行时间，可能进一步降低 MAE。",
+    "outcome": "没有更好",
+    "screen": -0.002302235217837456,
+    "proof": null,
+    "error": null
+   }
+  ],
+  "whole": true,
+  "conclusion": {
+   "kind": "conclusion",
+   "status": "等你确认",
+   "held": true,
+   "text": "留下 4 个改动，整体改进得到证实，其中 3 个单独得到证实。封存的测试集上，mae 从 0.3932 变为 0.372，优势 +0.02126，95% 区间 +0.01562 至 +0.02689。在没见过的数据上仍然成立。",
+   "test": {
+    "old": 0.39322870934672927,
+    "new": 0.3719710735535606,
+    "diff": 0.02125763579316863,
+    "low": 0.015624885461942437,
+    "high": 0.02689038612439482,
+    "seeds": 12
+   },
+   "key": "conclusion"
+  },
+  "final": 0.3728977134941892,
+  "total": [
+   0.01779934710495682,
+   0.015511224755487833,
+   0.02008746945442581
+  ]
+ }
+}

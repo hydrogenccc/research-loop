@@ -56,6 +56,19 @@ class DeskTest(unittest.TestCase):
         self.assertEqual((status, view["status"]), (200, "不采用"))
         self.assertEqual(self.call(path, {"who": "张三", "reason": "x", "accept": True})[0], 400)
 
+    def test_exploration_is_listed_and_decided(self):
+        import test_explore
+        (self.root / "task.py").write_text(test_explore.TASK, encoding="utf-8")
+        (self.root / "model.py").write_text(test_explore.model(0)["model.py"], encoding="utf-8")
+        case = test_explore.ExploreTest()
+        case.root, case.journal, case.asked = self.root.resolve(), self.journal, []
+        study, _ = case.go(test_explore.model(1))
+        self.assertEqual(self.call("/api/studies")[1],
+                         [{"id": study, "title": "提高分数", "status": "等你确认", "verdict": "有改进"}])
+        self.assertIn("+level = 1", self.call(f"/api/studies/{study}")[1]["ideas"][0]["diff"])
+        view = self.call(f"/api/studies/{study}/decide", {"who": "张三", "reason": "可以", "accept": True})[1]
+        self.assertEqual(view["status"], "采用")
+
     def test_claim_check(self):
         file = {"name": "../runs.csv", "text": (ROOT / "examples/check_demo/runs.csv").read_text("utf-8")}
         info = self.call("/api/columns", file)[1]
