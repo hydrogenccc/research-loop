@@ -1,0 +1,357 @@
+{
+ "task": "superconduct",
+ "rep": 2,
+ "metric": "mae",
+ "original": 9.98974511662918,
+ "greedy": {
+  "runs": 9,
+  "kept": [
+   {
+    "idea": "把随机森林的 n_estimators 从 100 提高到 300，并固定单线程，以降低方差、提升对临界温度的预测精度。",
+    "claimed": 0.1568544918915329,
+    "true": [
+     0.019181789320301946,
+     0.003402125533014024,
+     0.03496145310758987
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = RandomForestRegressor(n_estimators=300, random_state=seed, n_jobs=1)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "把随机森林换成梯度提升回归（HistGradientBoostingRegressor），因为提升树能逐轮纠正残差，通常比独立平均的随机森林在回归误差上更低。",
+    "claimed": 0.1204094101384321,
+    "true": [
+     0.35932621173328705,
+     0.30900615331709064,
+     0.40964627014948346
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingRegressor(max_iter=400, learning_rate=0.05, max_leaf_nodes=31, random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "把 HistGradientBoostingRegressor 的损失函数从默认平方误差改为绝对误差（loss='absolute_error'），因为评估指标是 MAE，直接优化 L1 损失通常能让预测更贴近中位数、降低 MAE。",
+    "claimed": 0.3235682319895954,
+    "true": [
+     -0.0697568524171095,
+     -0.14273910301616732,
+     0.003225398181948322
+    ],
+    "verdict": "看不出改进",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingRegressor(max_iter=400, learning_rate=0.05, max_leaf_nodes=31, loss=\"absolute_error\", random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "给 HistGradientBoostingRegressor 增加 early_stopping=True 并把 validation_fraction 设为 0.15、n_iter_no_change 设为 20，用内部验证集自动选取迭代轮数，避免 600 行小样本下 400 轮固定训练导致的过拟合，可能进一步降低 MAE。",
+    "claimed": 0.059861828806162976,
+    "true": [
+     -0.39974226065210444,
+     -0.4620537862135381,
+     -0.3374307350906708
+    ],
+    "verdict": "反而变差",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingRegressor(max_iter=400, learning_rate=0.05, max_leaf_nodes=31, loss=\"absolute_error\", early_stopping=True, validation_fraction=0.15, n_iter_no_change=20, random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将 max_iter 从 400 提高到 800 并同步把 n_iter_no_change 从 20 提高到 40，使早停有更多轮次可探索、避免尚未收敛就被截断，可能进一步降低 MAE。",
+    "claimed": 0.010803638807482585,
+    "true": [
+     0.0587682965090857,
+     0.03801010436416066,
+     0.07952648865401074
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingRegressor(max_iter=800, learning_rate=0.05, max_leaf_nodes=31, loss=\"absolute_error\", early_stopping=True, validation_fraction=0.15, n_iter_no_change=40, random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "final": 10.02196793213572,
+  "total": [
+   -0.03222281550653925,
+   -0.09966719733751961,
+   0.035221566324441116
+  ]
+ },
+ "greedy3": {
+  "runs": 27,
+  "kept": [
+   {
+    "idea": "将随机森林改为 ExtraTreesRegressor，因其随机分裂阈值能降低方差并减少对特征统计量的过拟合，可能降低 MAE。",
+    "claimed": 0.7431770611684314,
+    "true": [
+     0.57624741274418,
+     0.5227364379336074,
+     0.6297583875547527
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = ExtraTreesRegressor(n_estimators=100, random_state=seed, n_jobs=1)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将 n_estimators 从 100 提高到 500，在不改模型结构和单线程约束下增加树的数量以降低集成方差，可能降低 MAE。",
+    "claimed": 0.013473021074066338,
+    "true": [
+     0.035358077052665714,
+     0.021716895301802666,
+     0.04899925880352876
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = ExtraTreesRegressor(n_estimators=500, random_state=seed, n_jobs=1)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "加入按特征列标准化后的副本特征（x 与其标准化版本拼接），让树模型能在同一尺度下比较不同元素统计量并更有效地选择分裂，可能降低 MAE。",
+    "claimed": 0.00305177729629591,
+    "true": [
+     -0.01205193238833906,
+     -0.02334502741702975,
+     -0.0007588373596483736
+    ],
+    "verdict": "反而变差",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesRegressor\nfrom sklearn.preprocessing import StandardScaler\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nscaler = StandardScaler()\nx_train_s = scaler.fit_transform(x_train)\nx_eval_s = scaler.transform(x_eval)\nx_train = np.hstack([x_train, x_train_s])\nx_eval = np.hstack([x_eval, x_eval_s])\n\nmodel = ExtraTreesRegressor(n_estimators=500, random_state=seed, n_jobs=1)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将 ExtraTreesRegressor 的 max_features 从默认 1.0 改为 0.5（每次分裂只随机考虑一半特征），通过增加树间多样性降低集成方差，可能降低 MAE。",
+    "claimed": 0.03675821333333218,
+    "true": [
+     0.01097831870056254,
+     -0.0023127030324533275,
+     0.024269340433578406
+    ],
+    "verdict": "看不出改进",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesRegressor\nfrom sklearn.preprocessing import StandardScaler\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nscaler = StandardScaler()\nx_train_s = scaler.fit_transform(x_train)\nx_eval_s = scaler.transform(x_eval)\nx_train = np.hstack([x_train, x_train_s])\nx_eval = np.hstack([x_eval, x_eval_s])\n\nmodel = ExtraTreesRegressor(n_estimators=500, max_features=0.5, random_state=seed, n_jobs=1)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "final": 9.37921324052011,
+  "total": [
+   0.6105318761090692,
+   0.5604471597079702,
+   0.6606165925101682
+  ]
+ },
+ "guarded": {
+  "runs": 139,
+  "kept": [
+   {
+    "idea": "将默认随机森林替换为梯度提升回归器（HistGradientBoostingRegressor），因为它能通过逐步拟合残差捕捉更平滑的非线性关系，通常比随机森林在中小规模连续目标回归上获得更低 MAE。",
+    "claimed": 0.306739510335845,
+    "true": [
+     0.2711060309146693,
+     0.20416351975923944,
+     0.33804854207009916
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingRegressor(\n    loss=\"absolute_error\",\n    learning_rate=0.05,\n    max_iter=300,\n    max_leaf_nodes=31,\n    min_samples_leaf=20,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "在 HistGradientBoostingRegressor 中开启 L2 正则化（l2_regularization=1.0），通过惩罚叶节点值减少 600 行小样本下的过拟合，从而可能降低 MAE。",
+    "claimed": 0.12057736531689578,
+    "true": [
+     0.005955708642894519,
+     -0.021199452116523056,
+     0.033110869402312094
+    ],
+    "verdict": "看不出改进",
+    "proven": false,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingRegressor(\n    loss=\"absolute_error\",\n    learning_rate=0.05,\n    max_iter=300,\n    max_leaf_nodes=31,\n    min_samples_leaf=20,\n    l2_regularization=1.0,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将 HistGradientBoostingRegressor 的 max_iter 从 300 提高到 600，因为 MAE 损失下模型收敛较慢、增加迭代可进一步降低残差，且小学习率与 L2 正则能缓解过拟合风险。",
+    "claimed": 0.12413839214668165,
+    "true": [
+     0.07288852918596049,
+     0.06433505621910579,
+     0.08144200215281519
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingRegressor(\n    loss=\"absolute_error\",\n    learning_rate=0.05,\n    max_iter=600,\n    max_leaf_nodes=31,\n    min_samples_leaf=20,\n    l2_regularization=1.0,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将 HistGradientBoostingRegressor 的 min_samples_leaf 从 20 降到 5，使每棵树能利用更细的局部样本划分，捕捉元素统计量与临界温度之间的局部非线性关系，从而可能降低 MAE。",
+    "claimed": 0.1548250909848896,
+    "true": [
+     0.13444706872150647,
+     0.08540741144718646,
+     0.1834867259958265
+    ],
+    "verdict": "真改进",
+    "proven": false,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingRegressor(\n    loss=\"absolute_error\",\n    learning_rate=0.05,\n    max_iter=600,\n    max_leaf_nodes=31,\n    min_samples_leaf=5,\n    l2_regularization=1.0,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "ideas": [
+   {
+    "idea": "将默认随机森林替换为梯度提升回归器（HistGradientBoostingRegressor），因为它能通过逐步拟合残差捕捉更平滑的非线性关系，通常比随机森林在中小规模连续目标回归上获得更低 MAE。",
+    "outcome": "先留下",
+    "screen": 0.306739510335845,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.46839773639786086,
+       "low": 0.12611421696292668,
+       "high": 0.810681255832795,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将超导临界温度的预测目标从开尔文改为对数尺度（log1p 训练、expm1 还原），因为临界温度跨度大且低值样本多，先学习相对尺度可让 MAE 更关注中小值区间的误差。",
+    "outcome": "没有更好",
+    "screen": -0.16033462455400382,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "增加早停与特征筛选，通过验证集抑制过拟合并剔除与目标弱相关的噪声列，以降低 MAE。",
+    "outcome": "没有更好",
+    "screen": -0.2388493089711652,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "把 max_leaf_nodes 从 31 调到 15，限制树复杂度以减少在小样本上的过拟合，并可能降低 MAE。",
+    "outcome": "没有更好",
+    "screen": -0.12210932578531342,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "在 HistGradientBoostingRegressor 中开启 L2 正则化（l2_regularization=1.0），通过惩罚叶节点值减少 600 行小样本下的过拟合，从而可能降低 MAE。",
+    "outcome": "先留下",
+    "screen": 0.12057736531689578,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": -0.06704113367431508,
+       "low": -0.21867712669281797,
+       "high": 0.08459485934418781,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将 HistGradientBoostingRegressor 的 max_iter 从 300 提高到 600，因为 MAE 损失下模型收敛较慢、增加迭代可进一步降低残差，且小学习率与 L2 正则能缓解过拟合风险。",
+    "outcome": "先留下",
+    "screen": 0.12413839214668165,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.06974968120425351,
+       "low": 0.04392358846203754,
+       "high": 0.09557577394646949,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将学习率从 0.05 降到 0.02 并相应把 max_iter 提到 1200，因为 MAE 损失下较小步长配合更多迭代通常能获得更低偏差且在小学习率下过拟合风险较小。",
+    "outcome": "没有更好",
+    "screen": -0.03480161488947964,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将 HistGradientBoostingRegressor 的 min_samples_leaf 从 20 降到 5，使每棵树能利用更细的局部样本划分，捕捉元素统计量与临界温度之间的局部非线性关系，从而可能降低 MAE。",
+    "outcome": "先留下",
+    "screen": 0.1548250909848896,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.0748350462974674,
+       "low": -0.1634188815216619,
+       "high": 0.3130889741165967,
+       "level": 99.167
+      },
+      {
+       "seeds": 16,
+       "diff": 0.0744814552487646,
+       "low": -0.06404235491223637,
+       "high": 0.21300526540976555,
+       "level": 99.167
+      },
+      {
+       "seeds": 32,
+       "diff": 0.07047448519160854,
+       "low": -0.027099283617582418,
+       "high": 0.16804825400079948,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   }
+  ],
+  "whole": true,
+  "conclusion": {
+   "kind": "conclusion",
+   "status": "等你确认",
+   "held": true,
+   "text": "留下 4 个改动，整体改进得到证实，其中 2 个单独得到证实。封存的测试集上，mae 从 9.899 变为 9.224，优势 +0.6744，95% 区间 +0.5747 至 +0.7741。在没见过的数据上仍然成立。",
+   "test": {
+    "old": 9.898672096538759,
+    "new": 9.224281721588873,
+    "diff": 0.6743903749498865,
+    "low": 0.5746820956390281,
+    "high": 0.774098654260745,
+    "seeds": 12
+   },
+   "key": "conclusion"
+  },
+  "final": 9.505347779164149,
+  "total": [
+   0.4843973374650308,
+   0.4301731511446159,
+   0.5386215237854457
+  ]
+ }
+}

@@ -1,0 +1,296 @@
+{
+ "task": "miniboone",
+ "rep": 0,
+ "metric": "accuracy",
+ "original": 0.8940125,
+ "greedy": {
+  "runs": 9,
+  "kept": [
+   {
+    "idea": "用梯度提升树 HistGradientBoostingClassifier 替代随机森林，它能利用连续特征的非线性关系和缺失值模式，通常在该类数据上准确率更高且速度适合本次限制。",
+    "claimed": 0.008333333333333304,
+    "true": [
+     0.011243750000000005,
+     0.009372823320627548,
+     0.013114676679372463
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingClassifier(random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "用交叉验证对 HistGradientBoostingClassifier 的学习率、最大叶子数、最大迭代数和叶节点最少样本数做小网格搜索，选出泛化更好的超参数组合；600 行小训练集下默认参数可能欠拟合或过拟合，调参通常能稳定提升 accuracy。",
+    "claimed": 0.0016666666666667052,
+    "true": [
+     -0.00033750000000000446,
+     -0.00147408168488682,
+     0.000799081684886811
+    ],
+    "verdict": "看不出改进",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingClassifier\nfrom sklearn.model_selection import StratifiedKFold, GridSearchCV\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nbase = HistGradientBoostingClassifier(random_state=seed)\ncv = StratifiedKFold(n_splits=3, shuffle=True, random_state=seed)\nparam_grid = {\n    \"learning_rate\": [0.05, 0.1],\n    \"max_leaf_nodes\": [15, 31],\n    \"max_iter\": [100, 200],\n    \"min_samples_leaf\": [10, 20],\n}\nsearch = GridSearchCV(\n    base,\n    param_grid=param_grid,\n    scoring=\"accuracy\",\n    cv=cv,\n    n_jobs=1,\n    refit=True,\n)\nsearch.fit(x_train, y_train)\nmodel = search.best_estimator_\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "在网格搜索中加入 max_bins（如 128 与 255）并扩大 min_samples_leaf 到 30，控制连续特征分箱粒度和叶节点样本量，降低 600 行小样本下的过拟合、提升泛化准确率。",
+    "claimed": 0.0033333333333332993,
+    "true": [
+     0.00043125000000001355,
+     -0.0005644126778892514,
+     0.0014269126778892784
+    ],
+    "verdict": "看不出改进",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingClassifier\nfrom sklearn.model_selection import StratifiedKFold, GridSearchCV\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nbase = HistGradientBoostingClassifier(random_state=seed)\ncv = StratifiedKFold(n_splits=3, shuffle=True, random_state=seed)\nparam_grid = {\n    \"learning_rate\": [0.05, 0.1],\n    \"max_leaf_nodes\": [15, 31],\n    \"max_iter\": [100, 200],\n    \"min_samples_leaf\": [10, 20, 30],\n    \"max_bins\": [128, 255],\n}\nsearch = GridSearchCV(\n    base,\n    param_grid=param_grid,\n    scoring=\"accuracy\",\n    cv=cv,\n    n_jobs=1,\n    refit=True,\n)\nsearch.fit(x_train, y_train)\nmodel = search.best_estimator_\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "final": 0.90535,
+  "total": [
+   0.011337500000000014,
+   0.00935768242870802,
+   0.013317317571292009
+  ]
+ },
+ "greedy3": {
+  "runs": 27,
+  "kept": [
+   {
+    "idea": "把 random_state 从单个 seed 改为多个不同随机种子的随机森林并平均预测，因为 600 行小样本下单次随机森林方差较大，多种子集成可降低随机性带来的波动并可能提升准确率。",
+    "claimed": 0.0005555555555555314,
+    "true": [
+     0.0018062500000000036,
+     0.0010175502666053228,
+     0.0025949497333946844
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nprobs = np.zeros(len(x_eval), dtype=float)\nseeds = [seed, seed + 1, seed + 2]\nfor s in seeds:\n    model = RandomForestClassifier(n_estimators=100, random_state=s)\n    model.fit(x_train, y_train)\n    probs += model.predict_proba(x_eval)[:, 1]\nnp.save(output_dir / \"pred.npy\", (probs / len(seeds) >= 0.5).astype(int))\n"
+    }
+   },
+   {
+    "idea": "将随机森林替换为 ExtraTreesClassifier 并保持多种子平均与100棵树，因为完全随机化的切分阈值在小样本高维连续特征上能进一步降低方差，通常比随机森林泛化更稳定。",
+    "claimed": 0.0016666666666665941,
+    "true": [
+     0.0028374999999999984,
+     0.0016565023099153807,
+     0.004018497690084616
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nprobs = np.zeros(len(x_eval), dtype=float)\nseeds = [seed, seed + 1, seed + 2]\nfor s in seeds:\n    model = ExtraTreesClassifier(n_estimators=100, random_state=s)\n    model.fit(x_train, y_train)\n    probs += model.predict_proba(x_eval)[:, 1]\nnp.save(output_dir / \"pred.npy\", (probs / len(seeds) >= 0.5).astype(int))\n"
+    }
+   }
+  ],
+  "final": 0.89865625,
+  "total": [
+   0.004643750000000002,
+   0.0034398872854087374,
+   0.005847612714591267
+  ]
+ },
+ "guarded": {
+  "runs": 166,
+  "kept": [
+   {
+    "idea": "将随机森林替换为梯度提升分类器，因为梯度提升通常在小规模二分类表格数据上比随机森林更能提升准确率，且能自然处理缺失值。",
+    "claimed": 0.0033333333333332993,
+    "true": [
+     0.0031375000000000127,
+     0.001513205151249631,
+     0.004761794848750394
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import GradientBoostingClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = GradientBoostingClassifier(n_estimators=150, learning_rate=0.05, random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将缺失值 -999 替换为训练集中对应特征的中位数，因为它可能干扰树模型的分裂点选择，统一填补可让特征分布更合理。",
+    "claimed": 0.0011111111111110628,
+    "true": [
+     0.0006062499999999859,
+     -0.000216106263077418,
+     0.00142860626307739
+    ],
+    "verdict": "看不出改进",
+    "proven": false,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import GradientBoostingClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nx_train = x_train.astype(float).copy()\nx_eval = x_eval.astype(float).copy()\nmask_train = x_train == -999\nmask_eval = x_eval == -999\nmedians = np.zeros(x_train.shape[1], dtype=float)\nfor j in range(x_train.shape[1]):\n    valid = x_train[~mask_train[:, j], j]\n    medians[j] = np.median(valid) if valid.size > 0 else 0.0\nx_train[mask_train] = np.take(medians, np.where(mask_train)[1])\nx_eval[mask_eval] = np.take(medians, np.where(mask_eval)[1])\n\nmodel = GradientBoostingClassifier(n_estimators=150, learning_rate=0.05, random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将梯度提升分类器的默认树深度限制为更浅的 max_depth=2 并增加树的数量，因训练样本仅 600 行，浅层树配合更多弱学习器可减小过拟合并提升泛化准确率。",
+    "claimed": 0.0022222222222222365,
+    "true": [
+     0.0010937500000000044,
+     0.00013915266129558527,
+     0.0020483473387044237
+    ],
+    "verdict": "真改进",
+    "proven": false,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import GradientBoostingClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nx_train = x_train.astype(float).copy()\nx_eval = x_eval.astype(float).copy()\nmask_train = x_train == -999\nmask_eval = x_eval == -999\nmedians = np.zeros(x_train.shape[1], dtype=float)\nfor j in range(x_train.shape[1]):\n    valid = x_train[~mask_train[:, j], j]\n    medians[j] = np.median(valid) if valid.size > 0 else 0.0\nx_train[mask_train] = np.take(medians, np.where(mask_train)[1])\nx_eval[mask_eval] = np.take(medians, np.where(mask_eval)[1])\n\nmodel = GradientBoostingClassifier(n_estimators=300, learning_rate=0.05, max_depth=2, random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "ideas": [
+   {
+    "idea": "将随机森林替换为梯度提升分类器，因为梯度提升通常在小规模二分类表格数据上比随机森林更能提升准确率，且能自然处理缺失值。",
+    "outcome": "先留下",
+    "screen": 0.0033333333333332993,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.005624999999999991,
+       "low": -0.006372792416602045,
+       "high": 0.01762279241660203,
+       "level": 98.889
+      },
+      {
+       "seeds": 16,
+       "diff": 0.0073958333333333445,
+       "low": 0.0001324844296189372,
+       "high": 0.014659182237047753,
+       "level": 98.889
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将缺失值 -999 替换为训练集中对应特征的中位数，因为它可能干扰树模型的分裂点选择，统一填补可让特征分布更合理。",
+    "outcome": "先留下",
+    "screen": 0.0011111111111110628,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.0008333333333333248,
+       "low": -0.003610159033952686,
+       "high": 0.005276825700619336,
+       "level": 98.889
+      },
+      {
+       "seeds": 16,
+       "diff": 0.000937499999999987,
+       "low": -0.0014735805428023737,
+       "high": 0.0033485805428023476,
+       "level": 98.889
+      },
+      {
+       "seeds": 32,
+       "diff": 0.000989583333333332,
+       "low": -0.0011480013769386405,
+       "high": 0.0031271680436053043,
+       "level": 98.889
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将梯度提升分类器的默认树深度限制为更浅的 max_depth=2 并增加树的数量，因训练样本仅 600 行，浅层树配合更多弱学习器可减小过拟合并提升泛化准确率。",
+    "outcome": "先留下",
+    "screen": 0.0022222222222222365,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.0031250000000000305,
+       "low": -0.0057905275440748895,
+       "high": 0.01204052754407495,
+       "level": 98.889
+      },
+      {
+       "seeds": 16,
+       "diff": 0.0009375000000000078,
+       "low": -0.004179247862174353,
+       "high": 0.006054247862174369,
+       "level": 98.889
+      },
+      {
+       "seeds": 32,
+       "diff": 0.0013020833333333287,
+       "low": -0.0015183020201769808,
+       "high": 0.004122468686843638,
+       "level": 98.889
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "在现有模型基础上用交叉验证网格搜索微调 n_estimators、learning_rate 和 max_depth，因为 600 行小样本下更合适的提升轮数、学习率和树深度能进一步平衡欠拟合与过拟合，从而提升准确率。",
+    "outcome": "没有更好",
+    "screen": -0.002777777777777768,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "在现有梯度提升模型基础上，改用分位数变换（QuantileTransformer）对每个特征进行正态化，因为原始连续特征分布可能偏斜或有离群值，分位数变换能使其更接近标准正态，有助于提升树模型分裂点的稳定性与准确率。",
+    "outcome": "没有更好",
+    "screen": -0.0011111111111110628,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "对现有稀疏的缺失值指示特征进行显式编码：把 -999 掩码作为额外二元特征加入模型，使树模型能直接利用“是否未测到”这一信息，而不是仅依赖填补后的中位数。",
+    "outcome": "没有更好",
+    "screen": 0.0,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "在现有梯度提升模型上加入基于训练集中位数的缺失值指示，并将模型的 min_samples_leaf 设为 5，因为小样本下限制叶子最小样本数可减少对噪声的过拟合，从而可能提升泛化准确率。",
+    "outcome": "没有更好",
+    "screen": -0.0033333333333332993,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将梯度提升分类器替换为按特征子采样并使用袋外概率平均的随机森林分类器，因为 600 行小样本下多棵去相关树的投票平均能降低方差、提高泛化准确率，且与已试过的单模型调参、分位数变换和缺失指示特征不同。",
+    "outcome": "没有更好",
+    "screen": -0.008333333333333304,
+    "proof": null,
+    "error": null
+   }
+  ],
+  "whole": true,
+  "conclusion": {
+   "kind": "conclusion",
+   "status": "等你确认",
+   "held": true,
+   "text": "留下 3 个改动，整体改进得到证实，其中 1 个单独得到证实。封存的测试集上，accuracy 从 0.8928 变为 0.8996，优势 +0.006861，95% 区间 +0.004656 至 +0.009067。在没见过的数据上仍然成立。",
+   "test": {
+    "old": 0.89275,
+    "new": 0.8996111111111111,
+    "diff": 0.006861111111111077,
+    "low": 0.004655576145892553,
+    "high": 0.009066646076329602,
+    "seeds": 12
+   },
+   "key": "conclusion"
+  },
+  "final": 0.89885,
+  "total": [
+   0.004837500000000003,
+   0.0031840405802520157,
+   0.006490959419747991
+  ]
+ }
+}

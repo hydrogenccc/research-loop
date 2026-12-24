@@ -1,0 +1,315 @@
+{
+ "task": "miniboone",
+ "rep": 2,
+ "metric": "accuracy",
+ "original": 0.89355,
+ "greedy": {
+  "runs": 9,
+  "kept": [
+   {
+    "idea": "将随机森林换成对缺失值鲁棒的直方图梯度提升分类器，因为它能更好地拟合连续特征的非线性关系并处理 -999 缺失值。",
+    "claimed": 0.0033333333333332993,
+    "true": [
+     0.013043749999999996,
+     0.011206470555647293,
+     0.0148810294443527
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingClassifier(random_state=seed, max_iter=100)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "启用 HistGradientBoosting 的早停验证（early_stopping=True，验证集比例 0.15），在 600 行小样本上用内部验证自动选择提升轮数，减少过拟合并避免固定 100 轮不合适。",
+    "claimed": 0.0050000000000000044,
+    "true": [
+     -0.007206249999999997,
+     -0.008638671414188866,
+     -0.00577382858581113
+    ],
+    "verdict": "反而变差",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingClassifier(\n    random_state=seed,\n    max_iter=100,\n    early_stopping=True,\n    validation_fraction=0.15,\n    n_iter_no_change=10,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "把默认 L2 正则化强度 l2_regularization 设为 1.0，在小样本 600 行上抑制叶子值过大、减少过拟合，同时不改变模型结构与训练时间。",
+    "claimed": 0.0050000000000000044,
+    "true": [
+     -0.00043750000000000733,
+     -0.0012893958828248536,
+     0.0004143958828248391
+    ],
+    "verdict": "看不出改进",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingClassifier(\n    random_state=seed,\n    max_iter=100,\n    early_stopping=True,\n    validation_fraction=0.15,\n    n_iter_no_change=10,\n    l2_regularization=1.0,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "final": 0.89895,
+  "total": [
+   0.005399999999999991,
+   0.0033708526083006626,
+   0.007429147391699319
+  ]
+ },
+ "greedy3": {
+  "runs": 27,
+  "kept": [
+   {
+    "idea": "将随机森林替换为直方图梯度提升（HistGradientBoostingClassifier），因为它能原生处理缺失值、对连续特征建模更灵活，通常在小样本表格二分类上优于随机森林。",
+    "claimed": 0.011111111111111183,
+    "true": [
+     0.013043749999999996,
+     0.011206470555647293,
+     0.0148810294443527
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingClassifier(random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "加入标准化加逻辑回归的软预测作为新特征，并与原生直方图梯度提升的预测做加权平均，利用线性模型在连续量上的稳定外推能力补足树模型在小样本下的方差。",
+    "claimed": 0.0005555555555555314,
+    "true": [
+     -0.0006000000000000005,
+     -0.0011568290532683694,
+     -4.31709467316316e-05
+    ],
+    "verdict": "反而变差",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingClassifier\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.pipeline import make_pipeline\nfrom sklearn.preprocessing import StandardScaler\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nhgb = HistGradientBoostingClassifier(random_state=seed)\nhgb.fit(x_train, y_train)\np_hgb = hgb.predict_proba(x_eval)[:, 1]\n\nlinear = make_pipeline(\n    StandardScaler(),\n    LogisticRegression(max_iter=1000, random_state=seed),\n)\nlinear.fit(x_train, y_train)\np_linear = linear.predict_proba(x_eval)[:, 1]\n\np = 0.75 * p_hgb + 0.25 * p_linear\nnp.save(output_dir / \"pred.npy\", (p >= 0.5).astype(int))\n"
+    }
+   },
+   {
+    "idea": "将训练集中由 -999 表示的未测值按列均值做缺失填补（而不是改成 nan），让逻辑回归的标准化和线性系数不被极端负值扭曲，同时树模型仍能看到统一的中心化数值。",
+    "claimed": 0.004444444444444473,
+    "true": [
+     0.0021749999999999938,
+     0.0011440392464403869,
+     0.003205960753559601
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingClassifier\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.pipeline import make_pipeline\nfrom sklearn.preprocessing import StandardScaler\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\n# 将 -999 视为未测值，并用训练集每列均值填补\nx_train = x_train.astype(float)\nx_eval = x_eval.astype(float)\nmask_train = x_train == -999\nmask_eval = x_eval == -999\ncol_means = []\nfor j in range(x_train.shape[1]):\n    col = x_train[:, j]\n    valid = col[~mask_train[:, j]]\n    col_means.append(valid.mean() if valid.size > 0 else 0.0)\ncol_means = np.array(col_means)\nx_train = np.where(mask_train, col_means[None, :], x_train)\nx_eval = np.where(mask_eval, col_means[None, :], x_eval)\n\nhgb = HistGradientBoostingClassifier(random_state=seed)\nhgb.fit(x_train, y_train)\np_hgb = hgb.predict_proba(x_eval)[:, 1]\n\nlinear = make_pipeline(\n    StandardScaler(),\n    LogisticRegression(max_iter=1000, random_state=seed),\n)\nlinear.fit(x_train, y_train)\np_linear = linear.predict_proba(x_eval)[:, 1]\n\np = 0.75 * p_hgb + 0.25 * p_linear\nnp.save(output_dir / \"pred.npy\", (p >= 0.5).astype(int))\n"
+    }
+   }
+  ],
+  "final": 0.90816875,
+  "total": [
+   0.01461874999999999,
+   0.012866581642021249,
+   0.016370918357978728
+  ]
+ },
+ "guarded": {
+  "runs": 139,
+  "kept": [
+   {
+    "idea": "在随机森林前将 -999 缺失值替换为训练集中位数并加上缺失指示列，避免缺失值被当作极端连续量干扰分裂。",
+    "claimed": 0.007222222222222241,
+    "true": [
+     -0.00029375000000000375,
+     -0.001407656452981001,
+     0.0008201564529809934
+    ],
+    "verdict": "看不出改进",
+    "proven": false,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\ndef preprocess(x, medians):\n    mask = x == -999\n    x = x.astype(np.float64, copy=True)\n    x[mask] = np.take(medians, np.nonzero(mask)[1])\n    return np.hstack([x, mask.astype(np.float64)])\n\nmedians = np.nanmedian(np.where(x_train == -999, np.nan, x_train), axis=0)\nx_train = preprocess(x_train, medians)\nx_eval = preprocess(x_eval, medians)\n\nmodel = RandomForestClassifier(n_estimators=100, random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将随机森林换成单线程 HistGradientBoostingClassifier，因其对连续特征的非线性关系建模更强，且在小样本高维数据上通常比随机森林更准。",
+    "claimed": 0.0033333333333332993,
+    "true": [
+     0.012999999999999992,
+     0.011352554055649378,
+     0.014647445944350607
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\ndef preprocess(x, medians):\n    mask = x == -999\n    x = x.astype(np.float64, copy=True)\n    x[mask] = np.take(medians, np.nonzero(mask)[1])\n    return np.hstack([x, mask.astype(np.float64)])\n\nmedians = np.nanmedian(np.where(x_train == -999, np.nan, x_train), axis=0)\nx_train = preprocess(x_train, medians)\nx_eval = preprocess(x_eval, medians)\n\nmodel = HistGradientBoostingClassifier(random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "对训练集做缺失值中位数填补并加指示列之外，再对目标做轻微标签平滑不需要；改为调整 HistGradientBoostingClassifier 的 max_leaf_nodes 和 min_samples_leaf，使其更适配 600 行小数据，降低过拟合风险从而提高准确率。",
+    "claimed": 0.0022222222222222365,
+    "true": [
+     -0.0003374999999999961,
+     -0.0011579929863242543,
+     0.0004829929863242621
+    ],
+    "verdict": "看不出改进",
+    "proven": false,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\ndef preprocess(x, medians):\n    mask = x == -999\n    x = x.astype(np.float64, copy=True)\n    x[mask] = np.take(medians, np.nonzero(mask)[1])\n    return np.hstack([x, mask.astype(np.float64)])\n\nmedians = np.nanmedian(np.where(x_train == -999, np.nan, x_train), axis=0)\nx_train = preprocess(x_train, medians)\nx_eval = preprocess(x_eval, medians)\n\nmodel = HistGradientBoostingClassifier(\n    random_state=seed,\n    max_leaf_nodes=15,\n    min_samples_leaf=20,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将 HistGradientBoostingClassifier 的 l2_regularization 从默认 0 调为 1.0，通过对叶节点输出施加轻度 L2 惩罚，降低 600 行高维数据上的方差并抑制过拟合，从而可能提升准确率。",
+    "claimed": 0.0011111111111111738,
+    "true": [
+     -0.0015687499999999938,
+     -0.002438777586204162,
+     -0.0006987224137958252
+    ],
+    "verdict": "反而变差",
+    "proven": false,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\ndef preprocess(x, medians):\n    mask = x == -999\n    x = x.astype(np.float64, copy=True)\n    x[mask] = np.take(medians, np.nonzero(mask)[1])\n    return np.hstack([x, mask.astype(np.float64)])\n\nmedians = np.nanmedian(np.where(x_train == -999, np.nan, x_train), axis=0)\nx_train = preprocess(x_train, medians)\nx_eval = preprocess(x_eval, medians)\n\nmodel = HistGradientBoostingClassifier(\n    random_state=seed,\n    max_leaf_nodes=15,\n    min_samples_leaf=20,\n    l2_regularization=1.0,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "ideas": [
+   {
+    "idea": "在随机森林前将 -999 缺失值替换为训练集中位数并加上缺失指示列，避免缺失值被当作极端连续量干扰分裂。",
+    "outcome": "先留下",
+    "screen": 0.007222222222222241,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": -0.003333333333333341,
+       "low": -0.011430920057881813,
+       "high": 0.004764253391215131,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "把随机森林的 n_estimators 从 100 提高到 300，并启用 class_weight=\"balanced\"，理由是增加树的数量可降低单棵树的方差、提升集成稳定性，同时对类别不平衡加权可避免模型偏向多数类，从而可能提高二分类准确率。",
+    "outcome": "没有更好",
+    "screen": -0.004444444444444473,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将随机森林换成单线程 HistGradientBoostingClassifier，因其对连续特征的非线性关系建模更强，且在小样本高维数据上通常比随机森林更准。",
+    "outcome": "先留下",
+    "screen": 0.0033333333333332993,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.02083333333333333,
+       "low": 0.0015345568662669395,
+       "high": 0.04013210980039972,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "对 x_eval 的缺失指示列改用训练集各列缺失率作为常数特征，避免评估集中缺失与标签无关的随机噪声干扰模型，同时训练时也使用一致的常数基线。",
+    "outcome": "没有更好",
+    "screen": 0.0,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "为 HistGradientBoostingClassifier 显式传入 early_stopping=False 和较小的 max_iter，避免在 600 行小样本上因验证集早停造成欠拟合或停得太随意，从而稳定并提升准确率。",
+    "outcome": "没有更好",
+    "screen": -0.0050000000000000044,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "对训练集做缺失值中位数填补并加指示列之外，再对目标做轻微标签平滑不需要；改为调整 HistGradientBoostingClassifier 的 max_leaf_nodes 和 min_samples_leaf，使其更适配 600 行小数据，降低过拟合风险从而提高准确率。",
+    "outcome": "先留下",
+    "screen": 0.0022222222222222365,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.0012500000000000011,
+       "low": -0.005970032829250785,
+       "high": 0.008470032829250788,
+       "level": 99.167
+      },
+      {
+       "seeds": 16,
+       "diff": 0.0007291666666666696,
+       "low": -0.0036768538997052156,
+       "high": 0.005135187233038555,
+       "level": 99.167
+      },
+      {
+       "seeds": 32,
+       "diff": -0.000572916666666666,
+       "low": -0.0037826906779502433,
+       "high": 0.0026368573446169112,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "把缺失指示列的比例编码改为由训练集计算的列缺失率乘以指示值，但更关键是新增一行级缺失计数特征，让模型直接感知每条事件整体测到多少量，因为缺失模式可能与粒子类型强相关。",
+    "outcome": "没有更好",
+    "screen": 0.0,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将 HistGradientBoostingClassifier 的 l2_regularization 从默认 0 调为 1.0，通过对叶节点输出施加轻度 L2 惩罚，降低 600 行高维数据上的方差并抑制过拟合，从而可能提升准确率。",
+    "outcome": "先留下",
+    "screen": 0.0011111111111111738,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": -0.006249999999999978,
+       "low": -0.01120873890576965,
+       "high": -0.001291261094230306,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   }
+  ],
+  "whole": true,
+  "conclusion": {
+   "kind": "conclusion",
+   "status": "等你确认",
+   "held": true,
+   "text": "留下 4 个改动，整体改进得到证实，其中 1 个单独得到证实。封存的测试集上，accuracy 从 0.899 变为 0.9078，优势 +0.008861，95% 区间 +0.00609 至 +0.01163。在没见过的数据上仍然成立。",
+   "test": {
+    "old": 0.8989722222222222,
+    "new": 0.9078333333333333,
+    "diff": 0.008861111111111097,
+    "low": 0.0060901881982613525,
+    "high": 0.011632034023960843,
+    "seeds": 12
+   },
+   "key": "conclusion"
+  },
+  "final": 0.90435,
+  "total": [
+   0.010799999999999999,
+   0.00912627790965098,
+   0.012473722090349018
+  ]
+ }
+}

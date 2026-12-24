@@ -1,0 +1,216 @@
+{
+ "task": "miniboone",
+ "rep": 3,
+ "metric": "accuracy",
+ "original": 0.89530625,
+ "greedy": {
+  "runs": 9,
+  "kept": [
+   {
+    "idea": "将随机森林的决策改为基于 predict_proba 的概率平均，并用交叉验证选择最优概率阈值，因为仅调单次训练阈值无效，而概率平均比多数投票更平滑，对标注偏差更稳健。",
+    "claimed": 0.0033333333333332993,
+    "true": [
+     -0.0001687499999999953,
+     -0.0016186301753189744,
+     0.0012811301753189838
+    ],
+    "verdict": "看不出改进",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.model_selection import StratifiedKFold\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = RandomForestClassifier(n_estimators=100, random_state=seed)\n\nskf = StratifiedKFold(n_splits=3, shuffle=True, random_state=seed)\noof_proba = np.zeros(len(y_train), dtype=float)\nfor train_idx, val_idx in skf.split(x_train, y_train):\n    fold_model = RandomForestClassifier(n_estimators=100, random_state=seed)\n    fold_model.fit(x_train[train_idx], y_train[train_idx])\n    oof_proba[val_idx] = fold_model.predict_proba(x_train[val_idx])[:, 1]\n\nthresholds = np.linspace(0.2, 0.8, 61)\nbest_threshold, best_acc = 0.5, -1.0\nfor t in thresholds:\n    acc = np.mean((oof_proba >= t).astype(int) == y_train)\n    if acc > best_acc:\n        best_acc, best_threshold = acc, t\n\nmodel.fit(x_train, y_train)\neval_proba = model.predict_proba(x_eval)[:, 1]\nnp.save(output_dir / \"pred.npy\", (eval_proba >= best_threshold).astype(int))\n"
+    }
+   }
+  ],
+  "final": 0.8951375,
+  "total": [
+   -0.0001687499999999953,
+   -0.0016186301753189744,
+   0.0012811301753189838
+  ]
+ },
+ "greedy3": {
+  "runs": 27,
+  "kept": [
+   {
+    "idea": "加入标准化预处理和类别权重平衡随机森林，缺失值-999作为异常极值由树模型自然处理，标准化有助于弱特征划分，类别权重可缓解可能的不平衡并提升准确率。",
+    "claimed": 0.002777777777777768,
+    "true": [
+     -0.0024187500000000086,
+     -0.0034905858859825504,
+     -0.0013469141140174665
+    ],
+    "verdict": "反而变差",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = RandomForestClassifier(\n    n_estimators=400,\n    max_features=\"sqrt\",\n    class_weight=\"balanced_subsample\",\n    random_state=seed,\n    n_jobs=1,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "用 ExtraTreesClassifier 替换随机森林，利用随机阈值划分增强方差削减，在小样本上通常能得到更稳定、更高的准确率。",
+    "claimed": 0.007222222222222241,
+    "true": [
+     0.005293750000000005,
+     0.004243932469946959,
+     0.006343567530053051
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = ExtraTreesClassifier(\n    n_estimators=400,\n    max_features=\"sqrt\",\n    class_weight=\"balanced_subsample\",\n    random_state=seed,\n    n_jobs=1,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "把 ExtraTrees 的默认基尼准则改为 criterion='entropy'，因为在含较多噪声与缺失极值的小样本二分类中，熵准则对类别概率划分更敏感，可能找到更有判别力的随机分裂。",
+    "claimed": 0.0016666666666667052,
+    "true": [
+     0.001787500000000003,
+     0.0011846630340717483,
+     0.002390336965928258
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = ExtraTreesClassifier(\n    n_estimators=400,\n    max_features=\"sqrt\",\n    criterion=\"entropy\",\n    class_weight=\"balanced_subsample\",\n    random_state=seed,\n    n_jobs=1,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "把 ExtraTrees 的 max_features 从 sqrt 提高到 0.3（约 15 个特征），因为粒子事件信息分散在多列探测器中，更宽的随机特征子集让每次分裂更可能选中判别力强的组合，在小样本上提升单棵树质量。",
+    "claimed": 0.0005555555555555314,
+    "true": [
+     0.002443750000000006,
+     0.0016571312858941665,
+     0.003230368714105845
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = ExtraTreesClassifier(\n    n_estimators=400,\n    max_features=0.3,\n    criterion=\"entropy\",\n    class_weight=\"balanced_subsample\",\n    random_state=seed,\n    n_jobs=1,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "final": 0.9024125000000001,
+  "total": [
+   0.007106250000000006,
+   0.006089427070262473,
+   0.008123072929737539
+  ]
+ },
+ "guarded": {
+  "runs": 83,
+  "kept": [
+   {
+    "idea": "将随机森林替换为额外树分类器 ExtraTreesClassifier（同 100 棵树、固定随机种子），用更随机的阈值分裂降低方差、减少过拟合，可能在 600 行小训练集上提升准确率。",
+    "claimed": 0.008333333333333304,
+    "true": [
+     0.003131249999999994,
+     0.0018139864749482702,
+     0.004448513525051718
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "miniboone.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesClassifier\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = ExtraTreesClassifier(n_estimators=100, random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "ideas": [
+   {
+    "idea": "将随机森林的默认缺失值处理改为显式填补 -999 为训练集列中位数，使连续量在缺失处不被当作极端数值分裂，可能提升二分类准确率。",
+    "outcome": "没有更好",
+    "screen": -0.0016666666666667052,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将随机森林替换为额外树分类器 ExtraTreesClassifier（同 100 棵树、固定随机种子），用更随机的阈值分裂降低方差、减少过拟合，可能在 600 行小训练集上提升准确率。",
+    "outcome": "先留下",
+    "screen": 0.008333333333333304,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.004166666666666652,
+       "low": -0.00046631227315360475,
+       "high": 0.008799645606486908,
+       "level": 96.667
+      },
+      {
+       "seeds": 16,
+       "diff": 0.004895833333333328,
+       "low": 0.0010987110957364488,
+       "high": 0.008692955570930208,
+       "level": 96.667
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "为 ExtraTrees 增加类别权重 balanced_subsample，在 600 行且类别可能不均衡的数据上让少数类获得更充分的分裂，可能提升整体二分类准确率。",
+    "outcome": "没有更好",
+    "screen": -0.0033333333333332993,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将 ExtraTrees 的 max_features 从默认 sqrt 改为 0.5，减少单棵树可用特征数过多造成的过拟合，并增加树间多样性，可能提升小样本二分类准确率。",
+    "outcome": "没有更好",
+    "screen": 0.0,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "在 ExtraTrees 训练前把 -999 缺失值替换为各列在训练集上的中位数并记录缺失指示列，使树模型能区分真实极端值与未测到，可能提升二分类准确率。",
+    "outcome": "没有更好",
+    "screen": -0.0038888888888888307,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将 ExtraTrees 的叶子最小样本数 min_samples_leaf 从 1 提高到 2，限制每棵树生成过细的叶子，降低 600 行小训练集上的过拟合方差，可能提升二分类准确率。",
+    "outcome": "没有更好",
+    "screen": -0.06499999999999995,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将 ExtraTrees 的每棵树分裂阈值改为 min_impurity_decrease=0.001，轻微剪掉收益极小的分裂，降低 600 行小训练集方差，可能提升二分类准确率。",
+    "outcome": "没有更好",
+    "screen": -0.19499999999999995,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将 ExtraTrees 的 n_estimators 从 100 提高到 300（单线程仍远低于 60 秒），更多树通过平均降低小样本预测方差，可能提升准确率。",
+    "outcome": "没有更好",
+    "screen": -0.0005555555555555314,
+    "proof": null,
+    "error": null
+   }
+  ],
+  "whole": true,
+  "conclusion": {
+   "kind": "conclusion",
+   "status": "等你确认",
+   "held": true,
+   "text": "留下 1 个改动，整体改进得到证实，其中 1 个单独得到证实。封存的测试集上，accuracy 从 0.8964 变为 0.8996，优势 +0.003278，95% 区间 +0.001331 至 +0.005225。在没见过的数据上仍然成立。",
+   "test": {
+    "old": 0.896361111111111,
+    "new": 0.8996388888888889,
+    "diff": 0.0032777777777777684,
+    "low": 0.001330748313016325,
+    "high": 0.0052248072425392115,
+    "seeds": 12
+   },
+   "key": "conclusion"
+  },
+  "final": 0.8984375,
+  "total": [
+   0.003131249999999994,
+   0.0018139864749482702,
+   0.004448513525051718
+  ]
+ }
+}

@@ -1,0 +1,291 @@
+{
+ "task": "superconduct",
+ "rep": 1,
+ "metric": "mae",
+ "original": 9.913896180236716,
+ "greedy": {
+  "runs": 9,
+  "kept": [
+   {
+    "idea": "把随机森林换成梯度提升回归（HistGradientBoostingRegressor），因为它通过逐步拟合残差能更精细地降低 MAE，且对 81 维特征和 600 行小数据较稳健。",
+    "claimed": 0.3750832815000944,
+    "true": [
+     0.06249760338874353,
+     -0.0149325599699811,
+     0.13992776674746815
+    ],
+    "verdict": "看不出改进",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = HistGradientBoostingRegressor(loss=\"absolute_error\", random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "加入基于化学式统计量的特征选择，用训练集上随机森林的重要性剔除低贡献列，因为 81 列中许多统计量可能噪声大，降维可减少小样本过拟合从而降低 MAE。",
+    "claimed": 0.036982368295110035,
+    "true": [
+     0.026987843780823438,
+     -0.02637799278743192,
+     0.0803536803490788
+    ],
+    "verdict": "看不出改进",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nselector = RandomForestRegressor(\n    n_estimators=100,\n    random_state=seed,\n    n_jobs=1,\n)\nselector.fit(x_train, y_train)\nimportance = selector.feature_importances_\nkeep = importance >= np.sort(importance)[-40]\nx_train = x_train[:, keep]\nx_eval = x_eval[:, keep]\n\nmodel = HistGradientBoostingRegressor(loss=\"absolute_error\", random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将随机森林特征选择从单次固定阈值改为按重要性取前40列的稳定做法，同时给HistGradientBoostingRegressor加入L2正则l2_regularization=1.0并固定max_iter=300、learning_rate=0.05，因为小样本下适度收缩叶节点权重可抑制对噪声列的过拟合，从而降低MAE。",
+    "claimed": 0.17372275514717472,
+    "true": [
+     0.10638717344465425,
+     0.06456621433764315,
+     0.14820813255166534
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nselector = RandomForestRegressor(\n    n_estimators=100,\n    random_state=seed,\n    n_jobs=1,\n)\nselector.fit(x_train, y_train)\nimportance = selector.feature_importances_\nkeep = importance >= np.sort(importance)[-40]\nx_train = x_train[:, keep]\nx_eval = x_eval[:, keep]\n\nmodel = HistGradientBoostingRegressor(\n    loss=\"absolute_error\",\n    l2_regularization=1.0,\n    max_iter=300,\n    learning_rate=0.05,\n    random_state=seed,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "final": 9.718023559622495,
+  "total": [
+   0.19587262061422123,
+   0.11672043930787579,
+   0.27502480192056666
+  ]
+ },
+ "greedy3": {
+  "runs": 27,
+  "kept": [
+   {
+    "idea": "将随机森林的树数量从100提高到300，因为更多的树能降低集成方差，通常可减小回归的MAE，且在当前数据规模下仍能在60秒内完成。",
+    "claimed": 0.06804961195472714,
+    "true": [
+     0.030451226454547696,
+     0.016931371974296713,
+     0.04397108093479868
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = RandomForestRegressor(n_estimators=300, random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将随机森林默认的 max_features（81列时约取 sqrt=9）改为 0.5，使每次分裂考虑更多特征，从而更好捕捉元素统计量与临界温度间的相关结构，通常可降低 MAE。",
+    "claimed": 0.01177609533376156,
+    "true": [
+     0.04087590774776913,
+     0.02103070935587353,
+     0.06072110613966472
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = RandomForestRegressor(n_estimators=300, max_features=0.5, random_state=seed, n_jobs=1)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将随机森林的预测树数固定较多后改用 ExtraTreesRegressor，因为其随机分裂阈值能进一步降低方差并减少对600行训练数据的过拟合，通常有助于降低MAE。",
+    "claimed": 0.39756324960264067,
+    "true": [
+     0.49209201836734917,
+     0.4463944203043379,
+     0.5377896164303604
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = ExtraTreesRegressor(n_estimators=300, max_features=0.5, random_state=seed, n_jobs=1)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将 ExtraTrees 的 max_features 从 0.5 提高到 1.0，因为随机阈值已提供足够方差抑制，让每次分裂使用全部 81 个特征可更充分捕捉元素统计量与临界温度的关系，降低偏差和 MAE。",
+    "claimed": 0.03238443864197471,
+    "true": [
+     0.014637078097431245,
+     0.0012286477060319701,
+     0.02804550848883052
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = ExtraTreesRegressor(n_estimators=300, max_features=1.0, random_state=seed, n_jobs=1)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将 ExtraTrees 的 min_samples_split 从默认 2 提高到 4，减少对 600 行训练数据的过拟合，用少量偏差换取方差下降，从而可能降低 MAE。",
+    "claimed": 0.03896985259259189,
+    "true": [
+     0.009519529049010522,
+     -0.00399770233030272,
+     0.023036760428323762
+    ],
+    "verdict": "看不出改进",
+    "proven": null,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import ExtraTreesRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = ExtraTreesRegressor(\n    n_estimators=300,\n    max_features=1.0,\n    min_samples_split=4,\n    random_state=seed,\n    n_jobs=1,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "final": 9.326320420520608,
+  "total": [
+   0.5875757597161078,
+   0.5365071794217015,
+   0.6386443400105141
+  ]
+ },
+ "guarded": {
+  "runs": 123,
+  "kept": [
+   {
+    "idea": "将随机森林的树数量从100提高到400，使集成平均更稳定，从而降低预测误差。",
+    "claimed": 0.052485318631747546,
+    "true": [
+     0.0340160581526094,
+     0.018774595058453164,
+     0.049257521246765634
+    ],
+    "verdict": "真改进",
+    "proven": false,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = RandomForestRegressor(n_estimators=400, random_state=seed)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   },
+   {
+    "idea": "将随机森林的 bootstrap 采样改为禁用（bootstrap=False），让每棵树使用全部训练数据以减少采样方差，同时提高 max_features 到 0.6 以增加单棵树的表达能力，可能降低预测 MAE。",
+    "claimed": 0.32893694413901287,
+    "true": [
+     0.22748098703624092,
+     0.1801342503843515,
+     0.27482772368813035
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "superconduct.py": "import sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.ensemble import RandomForestRegressor\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = np.load(input_dir / \"data.npz\")\nx_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n\nmodel = RandomForestRegressor(\n    n_estimators=400,\n    bootstrap=False,\n    max_features=0.6,\n    random_state=seed,\n    n_jobs=1,\n)\nmodel.fit(x_train, y_train)\nnp.save(output_dir / \"pred.npy\", model.predict(x_eval))\n"
+    }
+   }
+  ],
+  "ideas": [
+   {
+    "idea": "将随机森林的树数量从100提高到400，使集成平均更稳定，从而降低预测误差。",
+    "outcome": "先留下",
+    "screen": 0.052485318631747546,
+    "proof": {
+     "proven": false,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.028099749207248337,
+       "low": -0.05472146652057708,
+       "high": 0.11092096493507375,
+       "level": 98.333
+      },
+      {
+       "seeds": 16,
+       "diff": 0.02207732798347284,
+       "low": -0.035104694229469456,
+       "high": 0.07925935019641514,
+       "level": 98.333
+      },
+      {
+       "seeds": 32,
+       "diff": 0.025410164015128744,
+       "low": -0.005399659979125931,
+       "high": 0.05621998800938342,
+       "level": 98.333
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将随机森林的 bootstrap 采样改为禁用（bootstrap=False），让每棵树使用全部训练数据以减少采样方差，同时提高 max_features 到 0.6 以增加单棵树的表达能力，可能降低预测 MAE。",
+    "outcome": "先留下",
+    "screen": 0.32893694413901287,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.2632275073185031,
+       "low": 0.054535729388034804,
+       "high": 0.47191928524897137,
+       "level": 98.333
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将随机森林替换为梯度提升回归树（GBR），通过逐步拟合残差来建模元素统计量与临界温度间的非线性关系，可能比随机森林更降低 MAE。",
+    "outcome": "没有更好",
+    "screen": -0.40043555483076965,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "在随机森林中对目标值 y_train 缩小 100 倍进行拟合、预测后再放大回来，可缩小树模型叶子均值的尺度并降低离散预测的量化误差，可能进一步降低 MAE。",
+    "outcome": "没有更好",
+    "screen": -0.018945186712958417,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将随机森林的 min_samples_leaf 从默认 1 提高到 2，减少叶子节点对训练噪声的过拟合，从而可能降低预测 MAE。",
+    "outcome": "没有更好",
+    "screen": -0.04443006037037023,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将随机森林的 max_features 从 0.6 提高到 0.8，在禁用 bootstrap 的随机森林中单次分裂可考察更多特征，减少因特征子集过小导致的欠拟合，从而降低 MAE。",
+    "outcome": "没有更好",
+    "screen": -0.3196260774537034,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将随机森林的 criterion 从默认的 squared_error 改为 absolute_error，直接与 MAE 评价指标对齐，使树的分裂更关注中位数而非均值，可能降低预测 MAE。",
+    "outcome": "没有更好",
+    "screen": -0.28158267657407343,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "将随机森林的 max_depth 限制为 12，适度剪枝以减少禁用 bootstrap 后深层树对训练集噪声的过拟合，可能降低预测 MAE。",
+    "outcome": "没有更好",
+    "screen": -0.03786446710918412,
+    "proof": null,
+    "error": null
+   }
+  ],
+  "whole": true,
+  "conclusion": {
+   "kind": "conclusion",
+   "status": "等你确认",
+   "held": true,
+   "text": "留下 2 个改动，整体改进得到证实，其中 1 个单独得到证实。封存的测试集上，mae 从 9.698 变为 9.435，优势 +0.2627，95% 区间 +0.184 至 +0.3414。在没见过的数据上仍然成立。",
+   "test": {
+    "old": 9.698149511786852,
+    "new": 9.435424345796296,
+    "diff": 0.26272516599055634,
+    "low": 0.1840414590269191,
+    "high": 0.3414088729541936,
+    "seeds": 12
+   },
+   "key": "conclusion"
+  },
+  "final": 9.652399135047865,
+  "total": [
+   0.2614970451888503,
+   0.21174554345757302,
+   0.3112485469201276
+  ]
+ }
+}
