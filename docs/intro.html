@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research Loop Lab 项目介绍</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f7f9;--card:#fff;--ink:#17212b;--muted:#5a6570;--line:#d4dae0;--ok:#11704a;--bad:#c2371b;--wait:#7b8794;--link:#1f5fbf}
+@media(prefers-color-scheme:dark){:root{--bg:#12171c;--card:#1a2127;--ink:#e8edf1;--muted:#9aa6b1;--line:#333e48;--ok:#5ec99a;--bad:#ff8f73;--wait:#8895a2;--link:#8ab4f8}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.75 -apple-system,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+main{max-width:880px;margin:0 auto;padding:clamp(32px,7vw,72px) 20px 72px}
+h1{font-size:clamp(27px,5.4vw,42px);line-height:1.32;font-weight:700;margin:10px 0 0;text-wrap:balance}
+h2{font-size:22px;line-height:1.4;margin:64px 0 8px}
+p{margin:0 0 14px;max-width:44em}.muted{color:var(--muted)}.small{font-size:14px}.name{font-weight:600;margin:0}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px}
+.score{display:grid;gap:18px;margin:28px 0 14px}
+.score>div{display:grid;grid-template-columns:150px minmax(0,1fr) 132px;gap:4px 18px;align-items:center}
+.score b{font-weight:600}.score span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.marks{display:flex;flex-wrap:wrap;gap:4px}
+.marks i,.key i{width:12px;height:12px;border-radius:3px;background:var(--ok);display:inline-block}
+.marks i.no,.key i.no{background:none;border:2px solid var(--bad)}
+.key{display:flex;gap:6px 18px;flex-wrap:wrap;align-items:center}.key i{margin-right:6px;vertical-align:-2px}
+.tabs{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--line);margin:0 0 16px}
+.tabs button{font:inherit;color:var(--muted);background:none;border:0;border-bottom:3px solid transparent;padding:8px 4px;cursor:pointer}
+.tabs button[aria-selected=true]{color:var(--ink);font-weight:600;border-color:var(--ink)}
+:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+.row{display:grid;grid-template-columns:24px minmax(0,1fr) 270px 108px;gap:4px 14px;align-items:center;padding:10px 0}
+details.idea{border-bottom:1px solid var(--line)}details.idea>summary{list-style:none;cursor:pointer}
+details.idea>summary::-webkit-details-marker{display:none}
+details.idea>summary .t::after{content:" 详情";color:var(--link);font-size:13px;white-space:nowrap}
+details.idea[open]>summary .t::after{content:" 收起"}
+.n{color:var(--muted);font-variant-numeric:tabular-nums}.tag{text-align:right;font-size:14px}
+.strip{position:relative;height:30px;display:block}
+.strip::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px solid var(--line)}
+.strip u{position:absolute;top:2px;bottom:2px;border-left:1px dashed var(--muted)}
+.strip i{position:absolute;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:50%;border:2px solid var(--wait)}
+.strip.solid i{background:var(--ink);border-color:var(--ink);opacity:.62}
+.strip s{position:absolute;top:50%;height:8px;margin-top:-4px;border-radius:4px;background:var(--ok);opacity:.38}
+.strip s.no{background:var(--bad)}
+.strip em{position:absolute;top:3px;font:normal 12px/24px inherit;color:var(--muted)}
+.axis{display:grid;grid-template-columns:24px minmax(0,1fr) 270px 108px;gap:0 14px;font-size:12px;color:var(--muted)}
+.axis div{grid-column:3;position:relative;height:18px}.axis span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+code,pre{font:13px/1.6 ui-monospace,Menlo,Consolas,monospace}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:8px 0 14px;max-height:440px;overflow:auto;white-space:pre}
+pre.wrap{white-space:pre-wrap;overflow-wrap:anywhere}
+.big{font-size:clamp(26px,5vw,36px);font-weight:700;font-variant-numeric:tabular-nums;line-height:1.3;margin:6px 0 10px}
+ol,ul{padding-left:1.3em;margin:0 0 14px;max-width:44em}li{margin:6px 0}li b{font-weight:600}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th{font-weight:500;color:var(--muted);font-size:14px}th,td{text-align:left;padding:9px 14px 9px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+td+td,th+th{text-align:right}
+@media(max-width:700px){.score>div{grid-template-columns:1fr auto}.score .marks{grid-column:1/-1;grid-row:2}
+.row,.axis{grid-template-columns:20px minmax(0,1fr) auto;gap:2px 8px}.row .strip{grid-column:2/-1;grid-row:2}.axis div{grid-column:2/-1}.card{padding:14px}h2{margin-top:52px}}
+</style>
+</head>
+<body><main>
+<p class="name">Research Loop Lab</p>
+<h1>让智能体整夜改代码、跑实验，早上只交给你经得起复验的改进</h1>
+
+<div class="score" id="score"></div>
+<p class="small muted key"><span><i></i>真改进</span><span><i class="no"></i>不是真改进</span><span>8 组对照，客服意图识别和 RAG 检索各 4 组；每处改动事后都换新数据重新训练 40 次来核对</span></p>
+<p>智能体每晚能试几十个想法，“涨了就留”会把运气也留下来。这个项目让智能体放手去改，由程序决定哪些改动算数。</p>
+<p>它不保证分数最高：最终成绩和“跑 3 次就留”打成 4 比 4，训练次数约是对方的 3 倍。多花的训练用来弄清<b>哪些改动真的有用</b>。</p>
+
+<h2>看一次真实运行</h2>
+<p>任务是客服意图识别：客户说一句话，判断它属于 77 种意图里的哪一种。改代码的是开源编码智能体 Aider，模型用 DeepSeek。下面每个点是同一个种子下，改动前后的一次真实对比。</p>
+<div class="card"><div class="tabs" role="tablist" id="tabs"></div><div id="stage" role="tabpanel"></div></div>
+
+<h2>怎么分清改进和运气</h2>
+<ol>
+<li><b>提想法。</b>智能体每次只改一处，跑不起来可以修一次。</li>
+<li><b>快速挑选。</b>每个想法用同样的 3 个随机种子和改动前比，更好就先留下。这一步会留错，后面专门查。</li>
+<li><b>换新种子复验。</b>先证实整体更好，再逐个比较留下的改动。看几次结果、标准多严都提前定好，把误报的概率控制在 5% 以内。</li>
+<li><b>打开封存的测试集。</b>只开一次，没通过就建议不采用。</li>
+<li><b>人来决定。</b>你的文件一直没有被动过，决定采用后再取补丁。</li>
+</ol>
+
+<h2>智能体碰不到什么</h2>
+<ul>
+<li><b>它写的代码</b>在隔离环境里运行，不能联网、不能读你的文件和答案、不能启动别的程序。</li>
+<li><b>Aider 这类外部智能体</b>自己要联网，没法完全隔离，但看不到题目所在的文件夹和 Git 历史。</li>
+<li><b>出题和打分的程序</b>开始时就锁定，中途被改过会停下，不接着算。</li>
+</ul>
+
+<h2>三轮对照</h2>
+<div class="scroll"><table>
+<tr><th>不是真改进的占多少</th><th>跑 1 次就留</th><th>跑 3 次就留</th><th>单独证实的</th></tr>
+<tr><td>第三轮：意图识别、检索</td><td>6 / 24</td><td>5 / 30</td><td class="ok">0 / 21</td></tr>
+<tr><td>第二轮：两份表格数据</td><td>12 / 22</td><td>12 / 32</td><td class="ok">0 / 9</td></tr>
+<tr><td>第一轮：两份表格数据</td><td>6 / 24</td><td>没有测</td><td class="ok">0 / 10</td></tr>
+</table></div>
+<p class="small muted" style="margin-top:10px">后两轮的做法和判据在开跑前就提交到 Git，结果全部公布，包括没赢的组。第一轮的规则看过结果后调整过，不算独立验证。</p>
+
+<h2>还没有解决的</h2>
+<ul>
+<li>只在单次几秒到一分钟的小任务上验证过，没有试过大模型训练和 GPU。</li>
+<li>你自己写的数据划分如果有泄漏，它查不出来。</li>
+<li>能联网的智能体仍可能从网上找到公开数据集的答案，重要的实验请用没公开的数据。</li>
+</ul>
+
+<h2>换成你自己的代码</h2>
+<p>写一份 <code>plan.json</code>，说明哪些文件允许改，再给出准备数据、训练、打分三条命令：</p>
+<pre>{
+  "goal": "提高客服意图识别的准确率",
+  "metric": "accuracy",
+  "agent": ["aider", "--message-file", "{prompt}", …],
+  "editable": ["model.py"],
+  "prepare": ["{python}", "task.py", "prepare", "{split}", "{seed}", "{input}", "{answer}"],
+  "run":     ["{python}", "model.py", "{input}", "{output}", "{seed}"],
+  "score":   ["{python}", "task.py", "score", "{answer}", "{output}"]
+}</pre>
+<pre>research-loop explore plan.json     # 开始，断了可以接着跑
+research-loop-desk                  # 在页面里看过程、做决定
+research-loop diff &lt;编号&gt;           # 取出补丁</pre>
+<p class="small muted">Python 3.11。判断规则只用标准库，记录存在本机的 SQLite，只追加不修改；隔离用 macOS 自带的 sandbox-exec 或 Linux 的 bubblewrap。自动测试每次推送都在 Linux 上跑一遍。</p>
+</main>
+<script type="application/json" id="data">{"id":"1ba9bf94","ideas":[{"t":"把 TF-IDF 从单词 unigram 改为 unigram+bigram 并启用 sublinear_tf：客服问句的意图往往由短语（如 not working、cancel order）决定，二元组能捕捉这些短语，sublinear_tf 抑制高频词主导权重，从而提升多意图分类准确率且训练开销仍很小。","o":"没有更好","at":9,"s":[-6.33,-4.89,-7.45],"fix":false,"diff":"--- a/model.py\n+++ b/model.py\n@@ -11,6 +11,9 @@\n input_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\n data = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n \n-model = make_pipeline(TfidfVectorizer(), LogisticRegression(max_iter=1000, random_state=seed))\n+model = make_pipeline(\n+    TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True, min_df=1),\n+    LogisticRegression(max_iter=1000, random_state=seed),\n+)\n model.fit(data[\"x_train\"], data[\"y_train\"])\n (output_dir / \"pred.json\").write_text(json.dumps(model.predict(data[\"x_eval\"]).tolist()), encoding=\"utf-8\")\n","short":"词特征加入两词组合"},{"t":"把逻辑回归换成 TF-IDF 余弦相似度的 k 近邻分类器（k=5、距离加权）：样本仅 600 条却有 77 个意图、每类约 8 条，线性模型在高维稀疏特征上易过拟合（上次加 bigram 反而降 6 个点），而短问句在余弦空间里同类聚簇明显，最近邻加距离权重更稳健、无需训练且几乎零开销，预期能提高准确率。","o":"先留下","at":31,"s":[7.61,8.97,9.21],"fix":false,"diff":"--- a/model.py\n+++ b/model.py\n@@ -5,12 +5,15 @@\n from pathlib import Path\n \n from sklearn.feature_extraction.text import TfidfVectorizer\n-from sklearn.linear_model import LogisticRegression\n+from sklearn.neighbors import KNeighborsClassifier\n from sklearn.pipeline import make_pipeline\n \n input_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\n data = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n \n-model = make_pipeline(TfidfVectorizer(), LogisticRegression(max_iter=1000, random_state=seed))\n+model = make_pipeline(\n+    TfidfVectorizer(),\n+    KNeighborsClassifier(n_neighbors=5, metric=\"cosine\", weights=\"distance\"),\n+)\n model.fit(data[\"x_train\"], data[\"y_train\"])\n (output_dir / \"pred.json\").write_text(json.dumps(model.predict(data[\"x_eval\"]).tolist()), encoding=\"utf-8\")\n","ok":true,"c":[9.29,11.38,8.25,8.17,10.18,7.69,8.17,7.21],"ci":[[8,6.92,10.67]],"short":"逻辑回归换成 k 近邻"},{"t":"在余弦相似度 kNN 内部用留一法（对角线置 -inf）从 {1,2,3,4,5,7,9,12,15} 里自动挑选最优邻居数 k：77 个意图每类仅约 8 条样本，固定 k=5 在语义重叠的意图间会引入混淆邻居，而簇很干净时 k 更小更准，余弦点积在 600 条样本上开销极小，因此这一自适应搜索可能在不改特征的前提下进一步提升准确率。","o":"没有更好","at":53,"s":[0.32,0.0,-0.96],"fix":false,"diff":"--- a/model.py\n+++ b/model.py\n@@ -4,16 +4,49 @@\n import sys\n from pathlib import Path\n \n+import numpy as np\n from sklearn.feature_extraction.text import TfidfVectorizer\n-from sklearn.neighbors import KNeighborsClassifier\n-from sklearn.pipeline import make_pipeline\n \n input_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\n data = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n \n-model = make_pipeline(\n-    TfidfVectorizer(),\n-    KNeighborsClassifier(n_neighbors=5, metric=\"cosine\", weights=\"distance\"),\n-)\n-model.fit(data[\"x_train\"], data[\"y_train\"])\n-(output_dir / \"pred.json\").write_text(json.dumps(model.predict(data[\"x_eval\"]).tolist()), encoding=\"utf-8\")\n+x_train, y_train, x_eval = data[\"x_train\"], data[\"y_train\"], data[\"x_eval\"]\n+\n+vectorizer = TfidfVectorizer()\n+x_train_vec = vectorizer.fit_transform(x_train)  # 行向量默认已做 L2 归一化\n+x_eval_vec = vectorizer.transform(x_eval)\n+\n+labels = np.asarray(y_train)\n+classes, label_codes = np.unique(labels, return_inverse=True)\n+\n+\n+def knn_predict(sim, k):\n+    \"\"\"sim: (n, m) 余弦相似度矩阵，越大越近；返回 (n,) 的类别下标。\"\"\"\n+    k = max(1, min(k, sim.shape[1]))\n+    idx = np.argpartition(-sim, kth=k - 1, axis=1)[:, :k]\n+    sims = np.take_along_axis(sim, idx, axis=1)\n+    dist = 1.0 - sims\n+    weights = np.where(dist <= 1e-12, 1e12, 1.0 / np.clip(dist, 1e-12, None))\n+    votes = np.zeros((sim.shape[0], len(classes)))\n+    rows = np.arange(sim.shape[0])\n+    for j in range(k):\n+        np.add.at(votes, (rows, label_codes[idx[:, j]]), weights[:, j])\n+    return votes.argmax(axis=1)\n+\n+\n+# 训练集自相似矩阵，对角线置为 -inf 充当留一法（排除样本自身）\n+sim_train = (x_train_vec @ x_train_vec.T).toarray()\n+np.fill_diagonal(sim_train, -np.inf)\n+\n+best_k, best_score = 5, -1.0\n+for k in (1, 2, 3, 4, 5, 7, 9, 12, 15):\n+    if k >= sim_train.shape[1]:\n+        continue\n+    score = float((knn_predict(sim_train, k) == label_codes).mean())\n+    if score > best_score:\n+        best_k, best_score = k, score\n+\n+sim_eval = (x_eval_vec @ x_train_vec.T).toarray()\n+pred = knn_predict(sim_eval, best_k) if len(x_eval) else np.array([], dtype=int)\n+\n+(output_dir / \"pred.json\").write_text(json.dumps(classes[pred].tolist()), encoding=\"utf-8\")\n","short":"自动挑选邻居数 k"},{"t":"在 TF-IDF 上并联 char_wb 3-5 字符 n-gram 特征：短问句词形/拼写变体多、每类样本少，字符片段能共享词干与近似写法，缓解纯词级词袋的稀疏与稀有词问题，且计算量小可满足时限。","o":"先留下","at":65,"s":[4.33,4.41,4.49],"fix":false,"diff":"--- a/model.py\n+++ b/model.py\n@@ -6,13 +6,18 @@\n \n from sklearn.feature_extraction.text import TfidfVectorizer\n from sklearn.neighbors import KNeighborsClassifier\n-from sklearn.pipeline import make_pipeline\n+from sklearn.pipeline import FeatureUnion, make_pipeline\n \n input_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\n data = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n \n model = make_pipeline(\n-    TfidfVectorizer(),\n+    FeatureUnion(\n+        [\n+            (\"word\", TfidfVectorizer()),\n+            (\"char\", TfidfVectorizer(analyzer=\"char_wb\", ngram_range=(3, 5), sublinear_tf=True)),\n+        ]\n+    ),\n     KNeighborsClassifier(n_neighbors=5, metric=\"cosine\", weights=\"distance\"),\n )\n model.fit(data[\"x_train\"], data[\"y_train\"])\n","ok":true,"c":[2.72,5.61,5.05,3.93,4.17,5.05,3.93,4.89],"ci":[[8,3.19,5.65]],"short":"加入字符片段特征"},{"t":"降低词级 TF-IDF 特征权重到 0.5、保留 char_wb 字符特征权重为 1.0：之前加入 char_wb 3-5 已带来提升，说明字符片段对拼写和词形变体更有效，而精确单词特征在每类仅约 8 条样本时容易把语义相近的意图区分错，因此相对提高字符特征占比可能进一步提升准确率且几乎不增加开销。","o":"没有更好","at":78,"s":[-0.56,0.08,0.48],"fix":false,"diff":"--- a/model.py\n+++ b/model.py\n@@ -16,7 +16,8 @@\n         [\n             (\"word\", TfidfVectorizer()),\n             (\"char\", TfidfVectorizer(analyzer=\"char_wb\", ngram_range=(3, 5), sublinear_tf=True)),\n-        ]\n+        ],\n+        transformer_weights={\"word\": 0.5, \"char\": 1.0},\n     ),\n     KNeighborsClassifier(n_neighbors=5, metric=\"cosine\", weights=\"distance\"),\n )\n","short":"词特征的权重降到一半"},{"t":"在原有 TF-IDF(单词+char_wb) 特征上并联一个类别质心(Rocchio)余弦相似度打分器，把它的归一化相似度分布与余弦 kNN(k=5,距离加权) 的类别概率按 0.5/0.5 平均后再取 argmax：77 个意图每类仅约 8 条样本，kNN 的局部投票易被跨类邻居干扰，而质心提供了稳定的全局原型方向，两者偏差来源不同、互补，且每类只需求一次均值加一次稀疏×稠密乘法，开销极小。","o":"先留下","at":109,"s":[2.4,1.76,2.0],"fix":false,"diff":"--- a/model.py\n+++ b/model.py\n@@ -4,21 +4,51 @@\n import sys\n from pathlib import Path\n \n+import numpy as np\n from sklearn.feature_extraction.text import TfidfVectorizer\n from sklearn.neighbors import KNeighborsClassifier\n-from sklearn.pipeline import FeatureUnion, make_pipeline\n+from sklearn.pipeline import FeatureUnion\n \n input_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\n data = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n \n-model = make_pipeline(\n-    FeatureUnion(\n-        [\n-            (\"word\", TfidfVectorizer()),\n-            (\"char\", TfidfVectorizer(analyzer=\"char_wb\", ngram_range=(3, 5), sublinear_tf=True)),\n-        ]\n-    ),\n-    KNeighborsClassifier(n_neighbors=5, metric=\"cosine\", weights=\"distance\"),\n+features = FeatureUnion(\n+    [\n+        (\"word\", TfidfVectorizer()),\n+        (\"char\", TfidfVectorizer(analyzer=\"char_wb\", ngram_range=(3, 5), sublinear_tf=True)),\n+    ]\n )\n-model.fit(data[\"x_train\"], data[\"y_train\"])\n-(output_dir / \"pred.json\").write_text(json.dumps(model.predict(data[\"x_eval\"]).tolist()), encoding=\"utf-8\")\n+\n+x_train = features.fit_transform(data[\"x_train\"])\n+x_eval = features.transform(data[\"x_eval\"])\n+y_train = np.asarray(data[\"y_train\"])\n+\n+# 打分器一：余弦相似度 kNN，距离加权给出类别概率分布\n+knn = KNeighborsClassifier(n_neighbors=5, metric=\"cosine\", weights=\"distance\")\n+knn.fit(x_train, y_train)\n+classes = knn.classes_\n+knn_scores = np.asarray(knn.predict_proba(x_eval), dtype=float)\n+\n+# 打分器二：类别质心（Rocchio）余弦相似度，归一化成分布\n+centroids = np.vstack(\n+    [\n+        np.asarray(x_train[y_train == c].mean(axis=0)).ravel()\n+        for c in classes\n+    ]\n+)\n+centroids = centroids / np.maximum(np.linalg.norm(centroids, axis=1, keepdims=True), 1e-12)\n+\n+eval_norms = np.linalg.norm(x_eval.toarray(), axis=1, keepdims=True) if x_eval.shape[1] == 0 else None\n+# 复用稀疏矩阵直接做 L2 归一化，避免构造稠密副本\n+row_norms = np.sqrt(np.asarray(x_eval.multiply(x_eval).sum(axis=1)).ravel())\n+row_norms = np.maximum(row_norms, 1e-12).reshape(-1, 1)\n+x_eval_n = x_eval.multiply(1.0 / row_norms)\n+\n+sims = np.asarray(x_eval_n @ centroids.T, dtype=float)\n+sims = np.clip(sims, 0.0, None)\n+centroid_scores = sims / np.maximum(sims.sum(axis=1, keepdims=True), 1e-12)\n+\n+# 两个打分器等权平均后取最大\n+scores = 0.5 * knn_scores + 0.5 * centroid_scores\n+pred = classes[scores.argmax(axis=1)]\n+(output_dir / \"pred.json\").write_text(json.dumps(pred.tolist()), encoding=\"utf-8\")\n","ok":true,"c":[2.08,1.44,2.08,1.28,1.68,0.96,1.68,1.76],"ci":[[8,1.1,2.14]],"short":"再加一个类别中心打分器"},{"t":"把每个意图名本身（下划线/连字符转空格）作为一条额外的原型文档并入训练集，让 kNN与类别质心都能利用意图名的字面语义，为每类仅约 8 条的样本补足该类的原型方向，开销仅一次短文本 transform 和一次稀疏拼接。","o":"先留下","at":141,"s":[2.56,3.69,3.37],"fix":false,"diff":"--- a/model.py\n+++ b/model.py\n@@ -5,6 +5,7 @@\n from pathlib import Path\n \n import numpy as np\n+from scipy import sparse\n from sklearn.feature_extraction.text import TfidfVectorizer\n from sklearn.neighbors import KNeighborsClassifier\n from sklearn.pipeline import FeatureUnion\n@@ -22,6 +23,15 @@\n x_train = features.fit_transform(data[\"x_train\"])\n x_eval = features.transform(data[\"x_eval\"])\n y_train = np.asarray(data[\"y_train\"])\n+\n+# 新增：把意图名本身当作一条额外的“原型”训练样本并入训练集\n+# 例如 \"card_arrival\" -> \"card arrival\"。意图名是描述该意图的英文短语，\n+# 每类仅约 8 条样本时它能补上一条字面语义方向；缩放 0.7 使其在类别质心中的权重略低于真实样本。\n+all_classes = np.unique(y_train)\n+label_docs = [str(c).replace(\"_\", \" \").replace(\"-\", \" \").lower() for c in all_classes]\n+x_label = sparse.csr_matrix(features.transform(label_docs)) * 0.7\n+x_train = sparse.vstack([sparse.csr_matrix(x_train), x_label], format=\"csr\")\n+y_train = np.concatenate([y_train, all_classes])\n \n # 打分器一：余弦相似度 kNN，距离加权给出类别概率分布\n knn = KNeighborsClassifier(n_neighbors=5, metric=\"cosine\", weights=\"distance\")\n","ok":true,"c":[3.29,3.61,3.04,4.09,4.41,3.45,3.53,3.61],"ci":[[8,3.04,4.21]],"short":"把意图名也当成训练样本"},{"t":"新增第三个打分器 MultinomialNB(alpha=0.3)：它不是基于余弦几何的判别式打分器，而是生成式的，按各特征在类别下的条件概率累加证据，与前两个打分器（kNN 和质心）的错误来源不同；在每类仅约 8 条样本、77 个意图下，用 0.4/0.4/0.2 加权平均可降低方差并提升准确率，且训练和预测开销可忽略。","o":"没有更好","at":158,"s":[-0.56,0.0,0.0],"fix":false,"diff":"--- a/model.py\n+++ b/model.py\n@@ -7,6 +7,7 @@\n import numpy as np\n from scipy import sparse\n from sklearn.feature_extraction.text import TfidfVectorizer\n+from sklearn.naive_bayes import MultinomialNB\n from sklearn.neighbors import KNeighborsClassifier\n from sklearn.pipeline import FeatureUnion\n \n@@ -58,7 +59,18 @@\n sims = np.clip(sims, 0.0, None)\n centroid_scores = sims / np.maximum(sims.sum(axis=1, keepdims=True), 1e-12)\n \n-# 两个打分器等权平均后取最大\n-scores = 0.5 * knn_scores + 0.5 * centroid_scores\n+# 打分器三（新增）：MultinomialNB —— 生成式统计，按特征在各意图下的条件概率累加证据，\n+# 与前两个基于余弦几何的判别式打分器偏差来源不同；小 alpha 适配稀疏 TF-IDF，训练仅为按类求和，开销极小。\n+nb = MultinomialNB(alpha=0.3)\n+nb.fit(x_train, y_train)\n+nb_classes = list(nb.classes_)\n+nb_proba = np.asarray(nb.predict_proba(x_eval), dtype=float)\n+nb_scores = np.empty((x_eval.shape[0], len(classes)), dtype=float)\n+for j, c in enumerate(classes):\n+    nb_scores[:, j] = nb_proba[:, nb_classes.index(c)]\n+nb_scores = nb_scores / np.maximum(nb_scores.sum(axis=1, keepdims=True), 1e-12)\n+\n+# 三个打分器加权平均后取最大\n+scores = 0.4 * knn_scores + 0.4 * centroid_scores + 0.2 * nb_scores\n pred = classes[scores.argmax(axis=1)]\n (output_dir / \"pred.json\").write_text(json.dumps(pred.tolist()), encoding=\"utf-8\")\n","short":"再加一个朴素贝叶斯打分器"},{"t":"把 TF-IDF 向量器的拟合语料从仅训练集改为训练集+评测集+意图名原型文档：训练集仅 600 条，单独拟合时评测问句和意图名中的词及字符片段会被当作 OOV 丢弃，纳入后可扩大词表并让 IDF 更稳定，且不使用任何标签、开销很小。","o":"没有更好","at":179,"s":[-0.56,-0.32,-0.88],"fix":false,"diff":"--- a/model.py\n+++ b/model.py\n@@ -20,15 +20,21 @@\n     ]\n )\n \n-x_train = features.fit_transform(data[\"x_train\"])\n+y_train = np.asarray(data[\"y_train\"])\n+all_classes = np.unique(y_train)\n+label_docs = [str(c).replace(\"_\", \" \").replace(\"-\", \" \").lower() for c in all_classes]\n+\n+# 在训练集、评测集和意图名原型文档上共同拟合 TF-IDF：\n+# 训练集仅 600 条，单独拟合时评测问句和意图名里未出现过的词/字符片段会变成 OOV 被丢弃，\n+# 把这些无标签文本纳入拟合可扩大词表并让 IDF 估计更稳定。\n+features.fit(list(data[\"x_train\"]) + list(data[\"x_eval\"]) + label_docs)\n+\n+x_train = features.transform(data[\"x_train\"])\n x_eval = features.transform(data[\"x_eval\"])\n-y_train = np.asarray(data[\"y_train\"])\n \n # 新增：把意图名本身当作一条额外的“原型”训练样本并入训练集\n # 例如 \"card_arrival\" -> \"card arrival\"。意图名是描述该意图的英文短语，\n # 每类仅约 8 条样本时它能补上一条字面语义方向；缩放 0.7 使其在类别质心中的权重略低于真实样本。\n-all_classes = np.unique(y_train)\n-label_docs = [str(c).replace(\"_\", \" \").replace(\"-\", \" \").lower() for c in all_classes]\n x_label = sparse.csr_matrix(features.transform(label_docs)) * 0.7\n x_train = sparse.vstack([sparse.csr_matrix(x_train), x_label], format=\"csr\")\n y_train = np.concatenate([y_train, all_classes])\n@@ -48,7 +54,6 @@\n )\n centroids = centroids / np.maximum(np.linalg.norm(centroids, axis=1, keepdims=True), 1e-12)\n \n-eval_norms = np.linalg.norm(x_eval.toarray(), axis=1, keepdims=True) if x_eval.shape[1] == 0 else None\n # 复用稀疏矩阵直接做 L2 归一化，避免构造稠密副本\n row_norms = np.sqrt(np.asarray(x_eval.multiply(x_eval).sum(axis=1)).ravel())\n row_norms = np.maximum(row_norms, 1e-12).reshape(-1, 1)\n","short":"建词表时加入考题文字"},{"t":"在打分之后加一层评测集内部转导式标签传播：用评测问句间余弦相似度取 top-10 邻居，把每条样本的类别分布与邻居分布按 0.7/0.3 混合再取 argmax；因为现有 kNN 与质心都只做孤立的问句对训练集比较，单条被少数跨类邻居带偏的误判无从纠正，而同一意图的问句措辞相似、彼此投票能把孤立误判拉回，开销仅一次 600×600 相似度计算。","o":"先留下","at":227,"s":[-0.08,0.08,0.64],"fix":false,"diff":"--- a/model.py\n+++ b/model.py\n@@ -60,5 +60,30 @@\n \n # 两个打分器等权平均后取最大\n scores = 0.5 * knn_scores + 0.5 * centroid_scores\n+\n+# 新增：评测集内部的转导式（transductive）标签传播平滑。\n+# 同一意图的客户问句用词高度相似，而评测集里每类通常也有好几个问句。\n+# 上面两个打分器只孤立地看“问句 vs 训练集”，单条问句若恰好被少数跨类邻居带偏就无从纠正；\n+# 这里把每条评测样本的类别分布与其 top-10 最相似评测邻居的分布按 0.7/0.3 混合，\n+# 相似问句会互相投票，孤立误判被同类邻居拉回，而类别分布本身保持原参照不变。\n+# 代价仅一次 600×600 的稀疏余弦相似度计算，几乎不增加训练时间。\n+n_eval = x_eval_n.shape[0]\n+if n_eval > 1:\n+    sim_ee = np.asarray((x_eval_n @ x_eval_n.T).toarray(), dtype=float)\n+    np.fill_diagonal(sim_ee, 0.0)  # 去掉自环，只由邻居投票\n+    k_eff = min(10, n_eval - 1)\n+    idx = np.argpartition(-sim_ee, k_eff - 1, axis=1)[:, :k_eff]\n+    rows = np.arange(n_eval)[:, None]\n+    weights = np.clip(sim_ee[rows, idx], 0.0, None)\n+    nbr = np.zeros_like(sim_ee)\n+    nbr[rows, idx] = weights\n+    nbr_rows_sum = nbr.sum(axis=1, keepdims=True)\n+    # 没有任何正相似邻居的样本保持原分布不变\n+    has_nbr = nbr_rows_sum.ravel() > 1e-12\n+    nbr[has_nbr] /= nbr_rows_sum[has_nbr]\n+    smoothed = nbr @ scores\n+    scores = scores.copy()\n+    scores[has_nbr] = 0.7 * scores[has_nbr] + 0.3 * smoothed[has_nbr]\n+\n pred = classes[scores.argmax(axis=1)]\n (output_dir / \"pred.json\").write_text(json.dumps(pred.tolist()), encoding=\"utf-8\")\n","ok":false,"c":[-1.44,-0.48,-0.48,0.08,0.32,1.2,-0.08,-0.48],"ci":[[8,-1.2,0.86]],"short":"让相似的考题互相投票"}],"runs":105,"failed":0,"calls":10,"sec":248,"whole":{"ok":true,"c":[15.95,21.55,17.95,17.55,20.75,18.35,17.23,16.99],"ci":[[8,16.5,20.08]]},"test":{"old":[44.89,47.89,47.08,47.56,45.78,43.26,44.81,51.06,45.86,47.0,44.97,45.21],"new":[64.29,64.85,64.53,63.64,64.12,63.23,63.39,67.13,64.04,63.15,64.2,62.18]},"text":"留下 5 个改动，整体改进得到证实，其中 4 个单独得到证实。封存的测试集上，accuracy 从 0.4628 变为 0.6406，优势 +0.1778，95% 区间 +0.1691 至 +0.1865。在没见过的数据上仍然成立。","diff":"--- a/model.py\n+++ b/model.py\n@@ -4,13 +4,86 @@\n import sys\n from pathlib import Path\n \n+import numpy as np\n+from scipy import sparse\n from sklearn.feature_extraction.text import TfidfVectorizer\n-from sklearn.linear_model import LogisticRegression\n-from sklearn.pipeline import make_pipeline\n+from sklearn.neighbors import KNeighborsClassifier\n+from sklearn.pipeline import FeatureUnion\n \n input_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\n data = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n \n-model = make_pipeline(TfidfVectorizer(), LogisticRegression(max_iter=1000, random_state=seed))\n-model.fit(data[\"x_train\"], data[\"y_train\"])\n-(output_dir / \"pred.json\").write_text(json.dumps(model.predict(data[\"x_eval\"]).tolist()), encoding=\"utf-8\")\n+features = FeatureUnion(\n+    [\n+        (\"word\", TfidfVectorizer()),\n+        (\"char\", TfidfVectorizer(analyzer=\"char_wb\", ngram_range=(3, 5), sublinear_tf=True)),\n+    ]\n+)\n+\n+x_train = features.fit_transform(data[\"x_train\"])\n+x_eval = features.transform(data[\"x_eval\"])\n+y_train = np.asarray(data[\"y_train\"])\n+\n+# 新增：把意图名本身当作一条额外的“原型”训练样本并入训练集\n+# 例如 \"card_arrival\" -> \"card arrival\"。意图名是描述该意图的英文短语，\n+# 每类仅约 8 条样本时它能补上一条字面语义方向；缩放 0.7 使其在类别质心中的权重略低于真实样本。\n+all_classes = np.unique(y_train)\n+label_docs = [str(c).replace(\"_\", \" \").replace(\"-\", \" \").lower() for c in all_classes]\n+x_label = sparse.csr_matrix(features.transform(label_docs)) * 0.7\n+x_train = sparse.vstack([sparse.csr_matrix(x_train), x_label], format=\"csr\")\n+y_train = np.concatenate([y_train, all_classes])\n+\n+# 打分器一：余弦相似度 kNN，距离加权给出类别概率分布\n+knn = KNeighborsClassifier(n_neighbors=5, metric=\"cosine\", weights=\"distance\")\n+knn.fit(x_train, y_train)\n+classes = knn.classes_\n+knn_scores = np.asarray(knn.predict_proba(x_eval), dtype=float)\n+\n+# 打分器二：类别质心（Rocchio）余弦相似度，归一化成分布\n+centroids = np.vstack(\n+    [\n+        np.asarray(x_train[y_train == c].mean(axis=0)).ravel()\n+        for c in classes\n+    ]\n+)\n+centroids = centroids / np.maximum(np.linalg.norm(centroids, axis=1, keepdims=True), 1e-12)\n+\n+eval_norms = np.linalg.norm(x_eval.toarray(), axis=1, keepdims=True) if x_eval.shape[1] == 0 else None\n+# 复用稀疏矩阵直接做 L2 归一化，避免构造稠密副本\n+row_norms = np.sqrt(np.asarray(x_eval.multiply(x_eval).sum(axis=1)).ravel())\n+row_norms = np.maximum(row_norms, 1e-12).reshape(-1, 1)\n+x_eval_n = x_eval.multiply(1.0 / row_norms)\n+\n+sims = np.asarray(x_eval_n @ centroids.T, dtype=float)\n+sims = np.clip(sims, 0.0, None)\n+centroid_scores = sims / np.maximum(sims.sum(axis=1, keepdims=True), 1e-12)\n+\n+# 两个打分器等权平均后取最大\n+scores = 0.5 * knn_scores + 0.5 * centroid_scores\n+\n+# 新增：评测集内部的转导式（transductive）标签传播平滑。\n+# 同一意图的客户问句用词高度相似，而评测集里每类通常也有好几个问句。\n+# 上面两个打分器只孤立地看“问句 vs 训练集”，单条问句若恰好被少数跨类邻居带偏就无从纠正；\n+# 这里把每条评测样本的类别分布与其 top-10 最相似评测邻居的分布按 0.7/0.3 混合，\n+# 相似问句会互相投票，孤立误判被同类邻居拉回，而类别分布本身保持原参照不变。\n+# 代价仅一次 600×600 的稀疏余弦相似度计算，几乎不增加训练时间。\n+n_eval = x_eval_n.shape[0]\n+if n_eval > 1:\n+    sim_ee = np.asarray((x_eval_n @ x_eval_n.T).toarray(), dtype=float)\n+    np.fill_diagonal(sim_ee, 0.0)  # 去掉自环，只由邻居投票\n+    k_eff = min(10, n_eval - 1)\n+    idx = np.argpartition(-sim_ee, k_eff - 1, axis=1)[:, :k_eff]\n+    rows = np.arange(n_eval)[:, None]\n+    weights = np.clip(sim_ee[rows, idx], 0.0, None)\n+    nbr = np.zeros_like(sim_ee)\n+    nbr[rows, idx] = weights\n+    nbr_rows_sum = nbr.sum(axis=1, keepdims=True)\n+    # 没有任何正相似邻居的样本保持原分布不变\n+    has_nbr = nbr_rows_sum.ravel() > 1e-12\n+    nbr[has_nbr] /= nbr_rows_sum[has_nbr]\n+    smoothed = nbr @ scores\n+    scores = scores.copy()\n+    scores[has_nbr] = 0.7 * scores[has_nbr] + 0.3 * smoothed[has_nbr]\n+\n+pred = classes[scores.argmax(axis=1)]\n+(output_dir / \"pred.json\").write_text(json.dumps(pred.tolist()), encoding=\"utf-8\")\n","proven":"--- a/model.py\n+++ b/model.py\n@@ -4,13 +4,61 @@\n import sys\n from pathlib import Path\n \n+import numpy as np\n+from scipy import sparse\n from sklearn.feature_extraction.text import TfidfVectorizer\n-from sklearn.linear_model import LogisticRegression\n-from sklearn.pipeline import make_pipeline\n+from sklearn.neighbors import KNeighborsClassifier\n+from sklearn.pipeline import FeatureUnion\n \n input_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\n data = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n \n-model = make_pipeline(TfidfVectorizer(), LogisticRegression(max_iter=1000, random_state=seed))\n-model.fit(data[\"x_train\"], data[\"y_train\"])\n-(output_dir / \"pred.json\").write_text(json.dumps(model.predict(data[\"x_eval\"]).tolist()), encoding=\"utf-8\")\n+features = FeatureUnion(\n+    [\n+        (\"word\", TfidfVectorizer()),\n+        (\"char\", TfidfVectorizer(analyzer=\"char_wb\", ngram_range=(3, 5), sublinear_tf=True)),\n+    ]\n+)\n+\n+x_train = features.fit_transform(data[\"x_train\"])\n+x_eval = features.transform(data[\"x_eval\"])\n+y_train = np.asarray(data[\"y_train\"])\n+\n+# 新增：把意图名本身当作一条额外的“原型”训练样本并入训练集\n+# 例如 \"card_arrival\" -> \"card arrival\"。意图名是描述该意图的英文短语，\n+# 每类仅约 8 条样本时它能补上一条字面语义方向；缩放 0.7 使其在类别质心中的权重略低于真实样本。\n+all_classes = np.unique(y_train)\n+label_docs = [str(c).replace(\"_\", \" \").replace(\"-\", \" \").lower() for c in all_classes]\n+x_label = sparse.csr_matrix(features.transform(label_docs)) * 0.7\n+x_train = sparse.vstack([sparse.csr_matrix(x_train), x_label], format=\"csr\")\n+y_train = np.concatenate([y_train, all_classes])\n+\n+# 打分器一：余弦相似度 kNN，距离加权给出类别概率分布\n+knn = KNeighborsClassifier(n_neighbors=5, metric=\"cosine\", weights=\"distance\")\n+knn.fit(x_train, y_train)\n+classes = knn.classes_\n+knn_scores = np.asarray(knn.predict_proba(x_eval), dtype=float)\n+\n+# 打分器二：类别质心（Rocchio）余弦相似度，归一化成分布\n+centroids = np.vstack(\n+    [\n+        np.asarray(x_train[y_train == c].mean(axis=0)).ravel()\n+        for c in classes\n+    ]\n+)\n+centroids = centroids / np.maximum(np.linalg.norm(centroids, axis=1, keepdims=True), 1e-12)\n+\n+eval_norms = np.linalg.norm(x_eval.toarray(), axis=1, keepdims=True) if x_eval.shape[1] == 0 else None\n+# 复用稀疏矩阵直接做 L2 归一化，避免构造稠密副本\n+row_norms = np.sqrt(np.asarray(x_eval.multiply(x_eval).sum(axis=1)).ravel())\n+row_norms = np.maximum(row_norms, 1e-12).reshape(-1, 1)\n+x_eval_n = x_eval.multiply(1.0 / row_norms)\n+\n+sims = np.asarray(x_eval_n @ centroids.T, dtype=float)\n+sims = np.clip(sims, 0.0, None)\n+centroid_scores = sims / np.maximum(sims.sum(axis=1, keepdims=True), 1e-12)\n+\n+# 两个打分器等权平均后取最大\n+scores = 0.5 * knn_scores + 0.5 * centroid_scores\n+pred = classes[scores.argmax(axis=1)]\n+(output_dir / \"pred.json\").write_text(json.dumps(pred.tolist()), encoding=\"utf-8\")\n","tail":1,"lines":[78,53]}</script>
+<script>
+const D = JSON.parse(document.getElementById("data").textContent);
+const $ = id => document.getElementById(id);
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) k === "onclick" ? el.addEventListener("click", v) : v != null && v !== false && el.setAttribute(k, v);
+  el.append(...kids.flat(9).filter(k => k != null && k !== false));
+  return el;
+}
+const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+const gap = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1);
+
+$("score").append(...[["跑 1 次，涨了就留", 24, 6], ["跑 3 次，涨了就留", 30, 5], ["本项目单独证实", 21, 0]].map(([name, all, no]) =>
+  h("div", {}, h("b", {}, name), h("span", {class: "marks", role: "img", "aria-label": `${all} 处改动，${no} 处不是真改进`},
+    Array.from({length: all}, (_, i) => h("i", {class: i >= all - no ? "no" : null}))),
+    h("span", {class: no ? "bad" : "ok"}, `${all} 处里 ${no} 处假`))));
+
+// 横轴：和改动前相比，准确率差几个百分点。超出范围的点贴边，并写出数字。
+function strip(values, range, {solid, bar, zero = 0} = {}) {
+  const [lo, hi] = range, x = v => Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100));
+  const inside = values.filter(v => v >= lo && v <= hi), far = values.length && !inside.length ? mean(values) : null;
+  return h("span", {class: "strip" + (solid ? " solid" : ""), role: "img", "aria-label": values.length ? `${values.length} 次比较，平均 ${gap(mean(values))}` : "没有结果"},
+    zero != null && h("u", {style: `left:${x(zero)}%`}), bar && h("s", {class: bar[0] > 0 ? null : "no", style: `left:${x(bar[0])}%;width:${x(bar[1]) - x(bar[0])}%`}),
+    inside.map((v, i) => h("i", {style: `left:${x(v)}%;top:${50 + ((i * 7) % 5 - 2) * 9}%`})), far != null && h("em", {style: far < lo ? "left:0" : "right:0"}, `${far < lo ? "← " : ""}${gap(far)}`));
+}
+const axis = (range, marks) => h("div", {class: "axis"}, h("div", {}, marks.map(([v, text]) => h("span", {style: `left:${(v - range[0]) / (range[1] - range[0]) * 100}%`}, text))));
+const colored = text => h("pre", {}, text.trimEnd().split("\n").map(l => h("span", {class: /^\+(?!\+\+)/.test(l) ? "ok" : /^-(?!--)/.test(l) ? "bad" : null}, l + "\n")));
+
+const kept = D.ideas.map((d, i) => ({...d, n: i + 1})).filter(d => d.o === "先留下");
+const near = [-9, 12], proofs = kept.flatMap(d => (d.ci || []).at(-1)?.slice(1) || []).concat(kept.flatMap(d => d.c || []));
+const tight = [Math.min(-2, Math.floor(Math.min(...proofs))), Math.max(4, Math.ceil(Math.max(...proofs)))];
+const idea = (d, plot, tag, cls) => h("details", {class: "idea"}, h("summary", {class: "row"}, h("span", {class: "n"}, d.n), h("span", {class: "t"}, d.short || d.t), plot, h("span", {class: "tag " + cls}, tag)),
+  h("p", {class: "small"}, d.t), d.fix && h("p", {class: "small muted"}, "第一稿跑不起来，智能体修过一次。"), d.err && h("pre", {class: "wrap"}, d.err), d.diff && colored(d.diff));
+
+const stages = [
+  ["1 初看", () => [h("p", {}, `Aider 提了 ${D.ideas.length} 个想法，每个用同样的 3 个种子和改动前比。平均更好就先留下，留下了 ${kept.length} 个。点开可以看它的想法和代码。`),
+    axis(near, [[0, "和改动前一样"], [10, "+10 个百分点"]]),
+    D.ideas.map((d, i) => idea({...d, n: i + 1}, strip(d.s, near), d.o, d.o === "先留下" ? "ok" : "muted"))]],
+  ["2 复验", () => [h("p", {}, "只看留下的改动，换一批没用过的种子重新比。色条是可信范围，整条都在虚线右边才算证实。" + (D.tail ? `最后留下的那个多写了 ${D.lines[0] - D.lines[1]} 行代码，初看涨了 ${mean(kept.at(-1).s).toFixed(1)} 个百分点，换新种子就看不出优势了。` : "")),
+    axis(tight, [[0, "和改动前一样"]]),
+    kept.map(d => idea(d, d.c ? strip(d.c, tight, {solid: true, bar: d.ci.at(-1)?.slice(1)}) : h("span"), d.ok ? "单独证实" : "没有证实", d.ok ? "ok" : "bad"))]],
+  ["3 测试集", () => {
+    const all = [...D.test.old, ...D.test.new], range = [Math.floor(Math.min(...all) / 5) * 5, Math.ceil(Math.max(...all) / 5) * 5];
+    return [h("p", {}, "这部分数据在前两步里一直封着，最后才打开，两份代码各训练 12 次。"),
+      h("p", {class: "big"}, `${mean(D.test.old).toFixed(1)}% → `, h("span", {class: "ok"}, `${mean(D.test.new).toFixed(1)}%`)),
+      axis(range, [[range[0] + 5, `${range[0] + 5}%`], [range[1] - 5, `${range[1] - 5}%`]]),
+      h("div", {class: "row"}, h("span"), h("span", {}, "原来的代码"), strip(D.test.old, range, {solid: true, zero: null}), h("span", {class: "tag muted"}, "准确率")),
+      h("div", {class: "row"}, h("span"), h("span", {}, "改进后的代码"), strip(D.test.new, range, {solid: true, zero: null}), h("span", {class: "tag muted"}, "准确率"))];
+  }],
+  ["4 你决定", () => [h("p", {}, D.text), h("p", {}, `整个过程 ${Math.round(D.sec / 60)} 分钟左右，训练 ${D.runs} 次。你的文件到这时还没有被动过。`),
+    h("p", {}, "决定采用后，用 research-loop diff 取出补丁。" + (D.tail ? "末尾没证实的改动也可以不带上，加 --proven 就行，下面是去掉它之后的补丁：" : "")), colored(D.proven || D.diff)]],
+];
+function show(at) {
+  $("tabs").replaceChildren(...stages.map(([name], i) => h("button", {role: "tab", "aria-selected": String(i === at), onclick: () => show(i)}, name)));
+  $("stage").replaceChildren(...stages[at][1]().flat(9));
+}
+show(Math.min(3, Math.max(0, (parseInt(location.hash.slice(1)) || 1) - 1)));
+</script>
+</body>
+</html>

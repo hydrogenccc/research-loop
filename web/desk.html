@@ -160,7 +160,9 @@ function exploration(v) {
     whole && h("div", {}, h("h2", {}, "换新种子复验：最后的代码比原来的好多少"), looksChart(whole)),
     v.diff && h("details", {}, h("summary", {}, "合并后的全部改动"), end?.held && h("p", {class: "small muted"}, "采用后，在计划所在的文件夹里把它交给 git apply："),
       end?.held && h("pre", {}, `research-loop diff ${v.study} > 改动.patch\ngit apply 改动.patch`), diffView(v.diff)),
-    h("p", {class: "small muted", style: "margin-top:18px"}, `${v.runs} 次运行，${v.failed} 次失败，共 ${v.run_seconds} 秒；调用模型 ${v.model_calls} 次，${v.tokens} 个 token。`),
+    v.proven_diff && end?.held && h("details", {}, h("summary", {}, `去掉末尾 ${v.unproven_tail} 个没有单独证实的改动`), h("p", {class: "small muted"}, "这个版本没有单独上过测试集。"),
+      h("pre", {}, `research-loop diff --proven ${v.study} > 改动.patch\ngit apply 改动.patch`), diffView(v.proven_diff)),
+    h("p", {class: "small muted", style: "margin-top:18px"}, `${v.runs} 次运行，${v.failed} 次失败，共 ${v.run_seconds} 秒；调用${p.agent?.length ? "智能体" : "模型"} ${v.model_calls} 次${v.tokens ? `，${v.tokens} 个 token` : ""}。`),
     h("details", {}, h("summary", {}, "开始前登记的计划"), h("pre", {}, JSON.stringify(p, null, 2))));
 }
 

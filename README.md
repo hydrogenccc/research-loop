@@ -13,7 +13,13 @@
 | 其中不是真改进 | 6 | 5 | 0 |
 | 平均训练次数 | 10 | 29 | 89 |
 
-任务是客服意图识别和检索（RAG 的第一步）。完整结果：[意图识别和检索](evaluation/EXPLORE_AGENT.md)、[更早的两轮](evaluation/EXPLORE_HOLDOUT.md)（[第一轮](evaluation/EXPLORE_REAL.md)）、[模拟](evaluation/EXPLORE_SIM.md)。
+任务是客服意图识别和检索（RAG 的第一步）。
+
+![工作台里的一次探索](docs/desk.png)
+
+图里是一次真实运行：开源编码智能体 Aider 改客服意图识别的代码，10 个想法先留下 5 个，换新种子后单独证实 4 个。没证实的那个多写了 25 行代码。[一页介绍](docs/intro.html)可以逐步回放，下载后用浏览器打开。
+
+对照的完整结果：[意图识别和检索](evaluation/EXPLORE_AGENT.md)、[更早的两轮](evaluation/EXPLORE_HOLDOUT.md)（[第一轮](evaluation/EXPLORE_REAL.md)）、[模拟](evaluation/EXPLORE_SIM.md)。
 
 需要 Python 3.11 以上和 [uv](https://docs.astral.sh/uv/)，在仓库根目录运行：
 
@@ -38,7 +44,7 @@ uv run --locked --extra demo research-loop explore examples/explore_demo/plan.js
 2. **快速挑选**：每个想法用同样的 3 个种子比较，更好就先留下，接着往上改。
 3. **换新种子复验**：先证实整体更好，再标明哪些改动单独得到证实。
 4. **打开封存的测试集**：只开一次，没通过就建议不采用。
-5. **等你决定**：你的文件不会被改动，用 `research-loop diff <编号>` 取出补丁。
+5. **等你决定**：你的文件不会被改动，用 `research-loop diff <编号>` 取出补丁。不想带上末尾没证实的改动，就加 `--proven`。
 
 **换成你自己的代码**：照着[示例](examples/explore_demo)写一份 `plan.json`，指明允许修改哪些文件，再给三条命令：
 
@@ -50,7 +56,8 @@ uv run --locked --extra demo research-loop explore examples/explore_demo/plan.js
 
 - **隔离**：模型的代码不能联网、不能读你的文件和答案、不能启动别的程序。没有隔离环境时会拒绝运行。
 - **省训练次数**：不需要逐个标明哪些改动有用时，在计划里写 `"prove_each": false`，只复验整体，模拟里训练次数减半。
-- **换成别的智能体**：在计划里写 `"agent": ["命令", "参数"]`。程序把要求从标准输入交给它，从标准输出读 JSON。任何能这样调用的命令行智能体都可以。这条命令以你的权限运行，不在隔离范围内。
+- **换成别的智能体**：在计划里写 `"agent": ["命令", "参数"]`。程序把当前代码放进临时文件夹，让它直接改；要求从标准输入给，也写在 `{prompt}` 指向的文件里。已用 Aider 0.86.2 跑通，照着[示例计划](examples/explore_demo/plan.aider.json)写就行，别的工具还没试过。
+- **外部智能体能看到什么**：它要联网，所以以你的权限运行，没有完全隔离，但看不到计划所在的文件夹和 Git 历史。macOS 上要关掉它自带的沙箱，两层不能嵌套。
 - **中断后接着跑**：`research-loop resume <编号>`，跑过的训练和问过的想法都不重复。
 - **会发出去什么**：允许修改的代码、计划里的说明、每个想法的结果和报错会发给 DeepSeek 或你指定的智能体，数据文件不会。
 - **没有解决的**：你写的数据划分有没有泄漏，它查不出来；对同一份测试集反复开新探索时，它会写明之前打开过几次，但不会拦。更多取舍见[决策记录](docs/decisions/0006-explore.md)。

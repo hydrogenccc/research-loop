@@ -26,7 +26,9 @@ def add_commands(commands):
         parser.add_argument("--model", choices=["deepseek"], help="由模型写结论；不填就用固定句式")
     commands.add_parser("studies", help="列出所有研究")
     commands.add_parser("report", help="查看一项研究").add_argument("study")
-    commands.add_parser("diff", help="输出探索留下的改动，可以交给 git apply").add_argument("study")
+    patch = commands.add_parser("diff", help="输出探索留下的改动，可以交给 git apply")
+    patch.add_argument("study")
+    patch.add_argument("--proven", action="store_true", help="去掉末尾没有单独证实的改动")
     choose = commands.add_parser("decide", help="由人决定是否采用结论")
     choose.add_argument("study")
     choose.add_argument("--who", required=True)
@@ -40,7 +42,8 @@ def explore_lines(view):
     plan, end = view["plan"], view["conclusion"]
     lines = [plan["goal"], f"状态：{view['status']}",
              f"{view['runs']} 次运行，{view['failed']} 次失败，用时 {view['run_seconds']} 秒；"
-             f"调用模型 {view['model_calls']} 次，{view['tokens']} 个 token"]
+             f"调用{'智能体' if plan.get('agent') else '模型'} {view['model_calls']} 次"
+             + (f"，{view['tokens']} 个 token" if view["tokens"] else "")]
     for item in view["ideas"]:
         gap = item.get("screen")
         change = "" if gap is None else "，初看没有变化" if gap == 0 else f"，初看{'改善' if gap > 0 else '变差'} {abs(gap):.4g}"
@@ -50,6 +53,8 @@ def explore_lines(view):
         lines += ["", end["text"]]
         if end.get("held"):
             lines.append(f"取出改动：cd {plan['folder']}，再用 research-loop diff {view['study']} 的输出执行 git apply")
+            if view["unproven_tail"]:
+                lines.append(f"末尾 {view['unproven_tail']} 个改动没有单独证实。不想带上它们，就给 diff 加 --proven；这个版本没有单独上过测试集")
     if view["decision"]:
         d = view["decision"]
         lines += ["", f"{d['who']}决定{d['decision']}：{d['reason']}"]
@@ -95,7 +100,8 @@ def handle(args, journal):
             if not agent and not Path(os.environ.get("RESEARCH_MODEL_ENV", "")).is_file():
                 raise StudyError("请把 RESEARCH_MODEL_ENV 指向填好的 .env 文件，或在计划里写 agent")
             if args.command == "explore":
-                tell(f"会把 {'、'.join(files)} 的代码和运行报错发给 {agent[0] if agent else 'DeepSeek'}，"
+                who = f"你指定的智能体（{' '.join(agent)[:60]}…）" if agent else "DeepSeek"
+                tell(f"会把 {'、'.join(files)} 的代码和运行报错发给{who}，"
                      f"最多试 {plan['ideas']} 个想法。你的文件不会被改动。")
                 study = exploring.explore(journal, plan, files, isolated=not args.no_isolation, tell=tell)
             else:
@@ -127,7 +133,9 @@ def handle(args, journal):
                 raise StudyError("这项研究没有留下改动")
             if not (view["conclusion"] or {}).get("held"):
                 print("注意：这些改动没有通过全部检验，不建议采用", file=sys.stderr)
-            print(view["diff"], end="")
+            if args.proven and view["proven_diff"]:
+                print(f"已去掉末尾 {view['unproven_tail']} 个没有单独证实的改动。这个版本没有单独上过测试集", file=sys.stderr)
+            print(args.proven and view["proven_diff"] or view["diff"], end="")
         else:
             if not sys.stdin.isatty():
                 raise StudyError("采用结论需要人在终端里确认，不能由程序代输")

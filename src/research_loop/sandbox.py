@@ -68,6 +68,17 @@ def profile(readable, writable):
         "(deny appleevent-send)", "(deny job-creation)"))
 
 
+def hide(command, paths):
+    """外部智能体要联网、要用自己的配置，不能像它写的代码那样关起来；只把 paths 藏好，不让它看到题目和答案。"""
+    if sys.platform == "darwin":
+        return [TOOL, "-p", f"(version 1)(allow default)(deny file-read* file-write* {' '.join(map(_quote, paths))})", *command]
+    # 换掉 /proc，免得从别的进程那里绕回原来的文件夹。
+    out = [shutil.which("bwrap"), "--dev-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "--die-with-parent"]
+    for path in map(str, paths):
+        out += ["--tmpfs", path]
+    return [*out, *command]
+
+
 def run(command, cwd, timeout, readable=(), writable=(), isolated=True):
     """返回 (退出码或 None, 标准输出, 标准错误, 秒数)。None 表示超时，整组进程都会被结束。"""
     env = {"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",

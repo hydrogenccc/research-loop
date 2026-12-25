@@ -31,6 +31,9 @@ open(output + "/p.txt", "w").write(str(level + random.Random(f"{{level}}-{{seed}
 """
 
 
+TINY = 1.001  # 初看更好、复验证实不了的一点点差别
+
+
 def model(level):
     return {"model.py": MODEL.format(level=level)}
 
@@ -70,6 +73,13 @@ class ExploreTest(unittest.TestCase):
         plan, files = self.plan(ideas=len(answers), **changes)
         study = explore(self.journal, plan, files, propose=self.propose(*answers), isolated=isolated)
         return study, any_overview(self.journal, study)
+
+    def test_unproven_tail_can_be_left_out(self):
+        study, view = self.go(model(1), model(TINY))
+        self.assertEqual(([i["outcome"] for i in view["ideas"]], view["proven"], view["unproven_tail"]), ([KEPT, KEPT], 1, 1))
+        self.assertIn("+level = 1\n", view["proven_diff"])
+        self.assertIn(f"+level = {TINY}\n", view["diff"])
+        self.assertIsNone(self.go(model(1), model(2))[1]["proven_diff"])
 
     def outcomes(self, view):
         return [idea["outcome"] for idea in view["ideas"]]
@@ -187,9 +197,12 @@ class ExploreTest(unittest.TestCase):
         _, view = self.go([link, {"model.py": link["model.py"] + "\n"}])
         self.assertIn("输出里有链接", view["ideas"][0]["error"])
 
-    def agent(self, body):
-        (self.root / "agent.py").write_text("import json, sys\nprompt = sys.stdin.read()\n" + body, encoding="utf-8")
-        plan, files = self.plan(agent=[sys.executable, str(self.root / "agent.py")])
+    def agent(self, body, *extra):
+        home = TemporaryDirectory()  # 智能体自己的程序不在题目文件夹里
+        self.addCleanup(home.cleanup)
+        script = Path(home.name).resolve() / "agent.py"
+        script.write_text("import json, sys\nfrom pathlib import Path\nprompt = sys.stdin.read()\n" + body, encoding="utf-8")
+        plan, files = self.plan(agent=[sys.executable, str(script), *extra])
         return explore(self.journal, plan, files, isolated=False)
 
     def test_another_agent_can_propose(self):
@@ -198,6 +211,38 @@ class ExploreTest(unittest.TestCase):
             f"if '未通过校验' not in prompt: print('我想想 {{')\nelse: print('改好了：\\n```json\\n' + {answer!r} + '\\n```')"))
         self.assertEqual((self.outcomes(view), view["ideas"][0]["idea"]), ([KEPT], "提高水平"))
         self.assertEqual(view["model_calls"], 2)
+
+    def test_agent_can_edit_files_in_place(self):
+        view = any_overview(self.journal, self.agent(
+            "assert Path(sys.argv[1]).read_text() == prompt\ncode = Path('model.py')\n"
+            "code.write_text(code.read_text().replace('level = 0', 'level = 1'))\nPath('notes.md').write_text('x')\n"
+            # Aider 会按屏幕宽度折行，回答里附的代码可能是坏的，以文件为准。
+            "print('改好了\\n{\"idea\": \"提高\\n水平\", \"files\": {\"model.py\": \"import\\nrandom\"}}')", "{prompt}"))
+        self.assertEqual((self.outcomes(view), view["ideas"][0]["idea"]), ([KEPT], "提高水平"))
+        self.assertIn("+level = 1", view["ideas"][0]["diff"])
+
+    def test_agent_that_changes_nothing_gets_no_credit(self):
+        view = any_overview(self.journal, self.agent("print('{\"idea\": \"什么也没改\"}')"))
+        self.assertEqual((self.outcomes(view), view["model_calls"]), ([NO_ANSWER], 3))
+        self.assertRegex(view["ideas"][0]["error"], "(?s)什么也没改.*没有任何改动")
+
+    @unittest.skipUnless(sandbox.available(), "这台电脑没有隔离环境")
+    def test_agent_cannot_see_the_exam(self):
+        for command in (["init", "-q"], ["add", "task.py"],
+                        ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
+            subprocess.run(["git", *command], cwd=self.root, check=True)
+        look = (f"import subprocess\nroot = {str(self.root)!r}\nseen = []\n"
+                "try: seen.append(Path(root, 'task.py').read_text())\nexcept OSError: pass\n"
+                "git = subprocess.run(['git', '--git-dir', root + '/.git', 'show', 'HEAD:task.py'], capture_output=True, text=True)\n"
+                "seen += [git.stdout] if git.stdout else []\n")
+        with self.assertRaisesRegex(OSError, "看到了 0 处"):
+            self.agent(look + "sys.exit(f'看到了 {len(seen)} 处')")
+
+    def test_file_swapped_for_a_link_is_not_followed(self):
+        view = any_overview(self.journal, self.agent(
+            f"code = Path('model.py'); code.unlink(); code.symlink_to({str(self.root / 'task.py')!r})\n"
+            "print(json.dumps({'idea': '换成链接'}))"))
+        self.assertEqual(self.outcomes(view), [NO_ANSWER])
 
     def test_failing_agent_stops_so_it_can_be_resumed(self):
         with self.assertRaisesRegex(OSError, "没有登录"):
