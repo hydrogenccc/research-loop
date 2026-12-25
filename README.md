@@ -44,7 +44,7 @@ uv run --locked --extra demo research-loop explore examples/explore_demo/plan.js
 2. **快速挑选**：每个想法用同样的 3 个种子比较，更好就先留下，接着往上改。
 3. **换新种子复验**：先证实整体更好，再标明哪些改动单独得到证实。
 4. **打开封存的测试集**：只开一次，没通过就建议不采用。
-5. **等你决定**：你的文件不会被改动，用 `research-loop diff <编号>` 取出补丁。不想带上末尾没证实的改动，就加 `--proven`。
+5. **等你决定**：你的文件不会被改动，用 `research-loop diff <编号>` 取出补丁，编号写前几位就行。不想带上末尾没证实的改动，就加 `--proven`。
 
 **换成你自己的代码**：把它装进你平时训练用的 Python 环境（`uv pip install <这个仓库的路径>`），照着[示例](examples/explore_demo)写一份 `plan.json`，指明允许修改哪些文件，再给三条命令：
 

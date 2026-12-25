@@ -2,6 +2,9 @@ import json
 import subprocess
 import sys
 import unittest
+from argparse import Namespace
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -12,6 +15,7 @@ from research_loop.explore import (BROKEN, DROPPED, KEPT, NO_ANSWER, REPEATED, T
                                    explore, load_plan)
 from research_loop.journal import Journal
 from research_loop.study import WAITING, StudyError
+from research_loop.study_cli import handle
 
 TASK = """
 import json, sys
@@ -73,6 +77,16 @@ class ExploreTest(unittest.TestCase):
         plan, files = self.plan(ideas=len(answers), **changes)
         study = explore(self.journal, plan, files, propose=self.propose(*answers), isolated=isolated)
         return study, any_overview(self.journal, study)
+
+    def test_a_few_characters_of_the_id_are_enough(self):
+        study, view = self.go(model(1), model(TINY))
+        self.go(model(1))
+        for start, extra, code, words in ((study[:8], True, 0, "+level = 1\n"), (study[:8], False, 0, f"+level = {TINY}\n"),
+                                          ("", False, 2, "请多写几位"), ("没有", False, 2, "没有找到研究")):
+            out = StringIO()
+            with self.subTest(start=start, proven=extra), redirect_stdout(out), redirect_stderr(out):
+                self.assertEqual(handle(Namespace(command="diff", study=start, proven=extra), self.journal), code)
+            self.assertIn(words, out.getvalue())
 
     def test_unproven_tail_can_be_left_out(self):
         study, view = self.go(model(1), model(TINY))

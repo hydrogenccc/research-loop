@@ -84,6 +84,14 @@ def as_lines(view):
     return lines
 
 
+def _full_id(journal, start):
+    """编号写开头几位就行，但不能同时对上好几个。"""
+    found = [item["id"] for item in journal.list_campaigns() if item["id"].startswith(start)]
+    if len(found) != 1:
+        raise StudyError(f"有 {len(found)} 项研究以 {start} 开头，请多写几位" if found else f"没有找到研究 {start}")
+    return found[0]
+
+
 def handle(args, journal):
     """返回退出码；不是研究命令时返回 None。"""
     if args.command not in COMMANDS:
@@ -92,6 +100,8 @@ def handle(args, journal):
     def tell(text):
         print(text, flush=True)
     try:
+        if hasattr(args, "study"):
+            args.study = _full_id(journal, args.study)
         if args.command == "explore" or (
                 args.command == "resume" and any_overview(journal, args.study).get("kind") == "explore"):
             plan, files = (exploring.load_plan(args.plan) if args.command == "explore"

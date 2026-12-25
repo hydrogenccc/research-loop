@@ -50,7 +50,7 @@ svg{display:block;width:100%;height:auto;margin:8px 0}svg text{fill:var(--muted)
 <script>
 const TOKEN = "__TOKEN__";
 const $main = document.getElementById("main"), $error = document.getElementById("error");
-let who = "";
+let who = "", timer;
 
 function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
@@ -100,10 +100,19 @@ async function studies(id) {
   }
   const list = h("div", {class: "list"}, all.map(x => h("button", {type: "button", "data-id": x.id, onclick: () => open(x.id)},
     h("b", {}, x.title), h("span", {class: "small " + (x.verdict ? tone(x.verdict) : "muted")}, x.verdict || "没有结论"), x.status !== x.verdict && h("span", {class: "small muted"}, " · " + x.status))));
-  async function open(id) {
-    fail();
+  // 还没跑完就每 3 秒更新一次，展开着的想法保持展开；切到别的页面就停。
+  async function open(id, again) {
+    clearTimeout(timer);
+    if (!again) fail();
     list.querySelectorAll("button").forEach(b => b.setAttribute("aria-current", b.dataset.id === id));
-    try { const v = await api("studies/" + id); detail.replaceChildren(v.kind === "explore" ? exploration(v) : study(v)); } catch (e) { fail(e); }
+    try {
+      const v = await api("studies/" + id);
+      if (again && v.conclusion) return await studies(id);
+      const opened = again ? [...detail.querySelectorAll("details[open][data-key]")].map(d => d.dataset.key) : [];
+      detail.replaceChildren(v.kind === "explore" ? exploration(v) : study(v));
+      opened.forEach(key => detail.querySelector(`[data-key="${key}"]`)?.setAttribute("open", ""));
+      if (!v.conclusion) timer = setTimeout(() => detail.isConnected && open(id, true), 3000);
+    } catch (e) { fail(e); }
   }
   $main.replaceChildren(h("div", {class: "split"}, h("div", {}, list, h("div", {class: "actions"}, act("刷新", () => studies()))), detail));
   await open(id || all[0].id);
@@ -146,14 +155,15 @@ function exploration(v) {
   const whole = v.whole && {looks: v.whole.looks.map(l => ({...l, verdict: l.low > 0 ? "成立" : "证据不足"}))};
   return h("div", {class: "card"}, h("p", {class: "small muted", style: "margin:0"}, `探索 · ${p.metric}，${lower ? "越低越好" : "越高越好"}`), h("h1", {}, p.goal),
     end ? h("p", {}, end.held ? h("strong", {class: "ok"}, "有改进") : h("strong", {class: "warn"}, "held" in end ? "不能确认有改进" : "没有找到改进"))
-      : h("div", {}, h("p", {class: "warn"}, "没有跑完，或正在跑。中断后在终端里运行下面的命令，跑过的不会重跑。"), h("pre", {}, `uv run --locked research-loop resume ${v.study}`)),
+      : h("div", {}, h("p", {}, v.whole || (v.ideas.length === p.ideas && v.ideas.at(-1).outcome !== "进行中") ? "想法试完了，正在换新种子复验" : `正在试第 ${Math.max(1, v.ideas.length)} 个想法，共 ${p.ideas} 个`, `，已经跑了 ${v.runs} 次。页面会自己更新。`),
+        h("p", {class: "small muted"}, "如果终端里已经停了，用下面的命令接着跑，跑过的不会重跑。"), h("pre", {}, `uv run --locked research-loop resume ${v.study}`)),
     test && h("p", {class: "text"}, `${p.metric}：${num(test.old)} → `, h("strong", {}, num(test.new)), h("span", {class: "small muted"}, "（封存的测试集）")),
     end && h("p", {}, end.text),
     !v.isolated && h("p", {class: "small warn"}, "这次没有隔离，模型写的代码能读写这台电脑上的文件，也可能看到答案。"),
     v.decision && h("p", {}, `${v.decision.who}决定${v.decision.decision}：${v.decision.reason}`),
     decideForm(v, "是否采用这些改动"),
     h("h2", {}, `试过的 ${v.ideas.length} 个想法`),
-    v.ideas.map(i => h("details", {}, h("summary", {}, `${i.index + 1}. ${i.idea} `, h("span", {class: "small " + (i.outcome === "先留下" ? "ok" : "muted")}, i.outcome), " ",
+    v.ideas.map(i => h("details", {"data-key": i.index}, h("summary", {}, `${i.index + 1}. ${i.idea} `, h("span", {class: "small " + (i.outcome === "先留下" ? "ok" : "muted")}, i.outcome), " ",
       h("span", {class: "small"}, proof(i))),
       h("p", {class: "small muted"}, i.screen != null && `${p.screen_seeds} 个种子初看${change(i)}。`, i.repaired && "第一稿跑不起来，模型修过一次。"),
       i.error && h("pre", {}, i.error), i.diff && diffView(i.diff))),
