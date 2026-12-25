@@ -31,6 +31,7 @@ from research_loop.study import WAITING, StudyError, schedule
 ERROR_RATE = 0.05  # 证实的结论里，出现任何一个假改进的概率上限
 CONFIRM_START = 10_000  # 复验种子从这里开始，不和探索时用过的重复
 TEST_START = 90_000_000
+HEADROOM = 0.7  # 探索时新代码只能用时限的七成，免得留下的改动到复验时才超时，连累其他改动
 HOPE = 0.5  # 复验时的乐观程度，见 _hopeless
 KEPT, DROPPED = "先留下", "没有更好"
 BROKEN, REPEATED, NO_ANSWER = "运行失败", "和试过的一样", "没有给出可用的改动"
@@ -144,7 +145,7 @@ def run_once(plan, files, split, seed, isolated=True):
             readable=(at["input"],), writable=(at["output"], at["tmp"]), isolated=isolated)
         row = {"status": "failed", "value": None, "seconds": seconds}
         if code is None:
-            return row | {"error": f"超过 {plan['timeout']} 秒"}
+            return row | {"error": f"超过 {plan['timeout']:g} 秒"}
         if code:
             return row | {"error": f"退出码 {code}：{err.strip()[-800:]}"}
         # 打分程序看得到答案，所以输出里不能有指向别处的链接。
@@ -188,7 +189,7 @@ def _prompt(plan, files, history, broken):
     prompt = (
         f"你在改进一段机器学习代码。目标：{plan['goal']}\n指标 {plan['metric']}，{better}。\n{plan['context']}\n"
         "每次只做一个改动，说清为什么可能有效。代码在隔离环境里运行，不能联网，只能用已有的库，"
-        f"单次不能超过 {plan['timeout']} 秒，只用一个线程。必须保留现有的命令行参数和输出格式。\n"
+        f"单次不能超过 {plan['timeout'] * HEADROOM:g} 秒，只用一个线程。必须保留现有的命令行参数和输出格式。\n"
         "返回 JSON：idea（一句中文，写明改了什么、为什么）和 files（对象，键是文件名，值是修改后的完整文件内容）。\n"
         f"当前代码：{json.dumps(files, ensure_ascii=False)}\n"
         f"试过的想法和结果：{json.dumps(history, ensure_ascii=False)}\n")
@@ -273,6 +274,7 @@ class Lab:
     def __init__(self, plan, journal, study_id, records, isolated=True, tell=lambda text: None):
         self.plan, self.isolated, self.tell = plan, isolated, tell
         self.save = recorder(journal, study_id, records[-1]["id"])
+        self.original = code_id(records[0]["content"]["files"]) if "files" in records[0]["content"] else None
         self.done, self.kept = {}, {}
         for r in records:
             c = r["content"]
@@ -295,7 +297,7 @@ class Lab:
         jobs = {(code_id(files), split, seed): files for files in versions for seed in seeds}
         todo = {key: files for key, files in jobs.items() if key not in self.done}
         with ThreadPoolExecutor(min(self.plan["workers"], len(todo) or 1)) as pool:
-            running = {pool.submit(run_once, self.plan, files, split, key[2], self.isolated): key
+            running = {pool.submit(run_once, self._limits(key), files, split, key[2], self.isolated): key
                        for key, files in todo.items()}
             try:
                 for future in as_completed(running):
@@ -308,6 +310,12 @@ class Lab:
         sign = -1 if self.plan["lower_is_better"] else 1
         rows = [[self.done[code_id(files), split, seed] for seed in seeds] for files in versions]
         return [[None if r["value"] is None else sign * r["value"] for r in line] for line in rows], rows
+
+    def _limits(self, key):
+        code, split, seed = key
+        if split != "dev" or seed >= CONFIRM_START or code == self.original:
+            return self.plan
+        return self.plan | {"timeout": self.plan["timeout"] * HEADROOM}
 
     def compare(self, new, old, seeds, looks):
         """逐次查看，返回 (是否更好, 每次查看的结果, 失败原因)。"""
@@ -476,11 +484,12 @@ def _finish(lab, chain, proof):
         return {"kind": "conclusion", "status": WAITING, "held": False, "test": None, "error": error,
                 "text": head + "但在封存的测试集上运行失败，不能确认效果。"}
     diff, low, high = interval(new, old, True)
-    held = low > 0
+    held, same = low > 0, len({round(a - b, 12) for a, b in zip(new, old)}) == 1
     return {"kind": "conclusion", "status": WAITING, "held": held,
             "text": head + f"封存的测试集上，{plan['metric']} 从 {_shown(plan, mean(old)):.4g} 变为 "
             f"{_shown(plan, mean(new)):.4g}，优势 {diff:+.4g}，95% 区间 {low:+.4g} 至 {high:+.4g}。"
             + ("在没见过的数据上仍然成立。" if held else "在没见过的数据上不能确认有改进，建议不要采用。")
+            + ("注意：每次的差距都一样，说明代码不受种子和训练数据影响；上面的区间没有反映换一批考题会怎样。" if same else "")
             + (f"注意：这份测试集之前已经打开过 {lab.opened} 次，这个结果要打折扣，最好换一份新的测试数据。" if lab.opened else ""),
             "opened_before": lab.opened,
             "test": {"old": _shown(plan, mean(old)), "new": _shown(plan, mean(new)), "diff": diff, "low": low,

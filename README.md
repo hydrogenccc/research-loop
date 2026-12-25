@@ -4,10 +4,16 @@
 
 “改一次、跑一次、涨了就留”会把运气当成改进。这个项目换新种子复验，标明哪些改动真的有用。
 
-- **标签靠得住**：两轮共 16 组真实训练代码里，“单独证实”的 19 个改动，在新数据上全部是真改进。第二轮用的是没用过的数据，事先登记；同一轮里，“跑 1 次就留”有 55% 不是真改进，“跑 3 次就留”有 38%。
-- **不保证分数最高**：第二轮里，“跑 3 次就留”在 8 组中有 6 组最终成绩更好，训练次数也更少。只想冲分不需要它；改动要长期保留、写进报告时才值得用。
+- **标签靠得住**：三轮共 24 组真实对照里，“单独证实”的 40 个改动，在新数据上全部是真改进。后两轮用没用过的数据，做法事先登记。
+- **不保证分数最高**：“每个想法跑 3 次、涨了就留”的最终成绩与它相当或更好，训练次数约为三分之一。只想冲分不需要它；改动要长期保留、写进报告时才值得用。
 
-完整结果：[第二轮](evaluation/EXPLORE_HOLDOUT.md)、[第一轮](evaluation/EXPLORE_REAL.md)、[模拟](evaluation/EXPLORE_SIM.md)。
+| 最近一轮，8 组 | 跑 1 次就留 | 跑 3 次就留 | 本项目单独证实 |
+|---|---|---|---|
+| 认定有效的改动 | 24 | 30 | 21 |
+| 其中不是真改进 | 6 | 5 | 0 |
+| 平均训练次数 | 10 | 29 | 89 |
+
+任务是客服意图识别和检索（RAG 的第一步）。完整结果：[意图识别和检索](evaluation/EXPLORE_AGENT.md)、[更早的两轮](evaluation/EXPLORE_HOLDOUT.md)（[第一轮](evaluation/EXPLORE_REAL.md)）、[模拟](evaluation/EXPLORE_SIM.md)。
 
 需要 Python 3.11 以上和 [uv](https://docs.astral.sh/uv/)，在仓库根目录运行：
 
@@ -23,7 +29,7 @@ uv run --locked research-loop-desk                                # 在页面里
 
 ```bash
 export RESEARCH_MODEL_ENV="$PWD/.env"
-uv run --locked --extra demo research-loop explore examples/explore_demo/plan.json   # 手写数字，约两分钟
+uv run --locked --extra demo research-loop explore examples/explore_demo/plan.json   # 客服意图识别，约三分钟
 ```
 
 它会做这些事：
@@ -43,6 +49,7 @@ uv run --locked --extra demo research-loop explore examples/explore_demo/plan.js
 | `score` | 对照答案打分，最后一行输出 JSON | 你，锁定不让改 |
 
 - **隔离**：模型的代码不能联网、不能读你的文件和答案、不能启动别的程序。没有隔离环境时会拒绝运行。
+- **省训练次数**：不需要逐个标明哪些改动有用时，在计划里写 `"prove_each": false`，只复验整体，模拟里训练次数减半。
 - **换成别的智能体**：在计划里写 `"agent": ["命令", "参数"]`。程序把要求从标准输入交给它，从标准输出读 JSON。任何能这样调用的命令行智能体都可以。这条命令以你的权限运行，不在隔离范围内。
 - **中断后接着跑**：`research-loop resume <编号>`，跑过的训练和问过的想法都不重复。
 - **会发出去什么**：允许修改的代码、计划里的说明、每个想法的结果和报错会发给 DeepSeek 或你指定的智能体，数据文件不会。

@@ -95,6 +95,18 @@ class ExploreTest(unittest.TestCase):
         subprocess.run(["git", "apply", "-"], cwd=self.root, input=view["diff"], text=True, check=True)
         self.assertEqual((self.root / "model.py").read_text(), model(1)["model.py"])
 
+    def test_slow_code_is_dropped_before_it_can_spoil_the_rest(self):
+        slow = {"model.py": "import time; time.sleep(2.6)\n" + model(3)["model.py"]}
+        _, view = self.go(model(1), [slow, {"model.py": slow["model.py"] + "# 还是慢"}], timeout=3)
+        self.assertEqual((self.outcomes(view), view["conclusion"]["held"]), ([KEPT, BROKEN], True))
+        self.assertIn("超过 2.1 秒", view["ideas"][1]["error"])
+
+    def test_identical_test_results_are_not_shown_as_certainty(self):
+        fixed = "import sys\nopen(sys.argv[2] + '/p.txt', 'w').write('{}')\n"
+        (self.root / "model.py").write_text(fixed.format(0))
+        _, view = self.go({"model.py": fixed.format(1)})
+        self.assertIn("没有反映换一批考题", view["conclusion"]["text"])
+
     def test_proving_each_change_is_optional(self):
         _, view = self.go(model(1), model(2), prove_each=False)
         self.assertEqual((view["kept"], view["proven"], view["status"]), (2, 0, WAITING))

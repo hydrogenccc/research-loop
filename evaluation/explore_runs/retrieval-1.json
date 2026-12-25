@@ -1,0 +1,302 @@
+{
+ "task": "retrieval",
+ "rep": 1,
+ "metric": "mrr",
+ "original": 0.7120033101851851,
+ "greedy": {
+  "runs": 9,
+  "kept": [
+   {
+    "idea": "将 TF-IDF 的词频二值化（binary=True），因为短段落中重复词常是噪声，二值化可减少词频偏差、突出是否出现关键词，从而提升 TF-IDF 检索排序的 MRR@10。",
+    "claimed": 0.0696216931216932,
+    "true": [
+     0.08493177579365081,
+     0.08380802318273647,
+     0.08605552840456515
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "retrieval.py": "import json\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.feature_extraction.text import TfidfVectorizer\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n\nvectorizer = TfidfVectorizer(binary=True)\npassages = vectorizer.fit_transform(data[\"passages\"])\nscores = (vectorizer.transform(data[\"x_eval\"]) @ passages.T).toarray()\ntop = np.argsort(-scores, axis=1, kind=\"stable\")[:, :10]\n(output_dir / \"pred.json\").write_text(json.dumps(top.tolist()), encoding=\"utf-8\")\n"
+    }
+   },
+   {
+    "idea": "加入英文子词/字符 n-gram 特征（analyzer='char_wb', ngram_range=(3,5)）并与词级 TF-IDF 分数相加，因为问题与答案段落常有词形和拼写不完全匹配，字符 n-gram 能提高召回与排序稳定性。",
+    "claimed": 0.02884986772486764,
+    "true": [
+     0.029021908068783075,
+     0.028297719517886143,
+     0.02974609661968001
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "retrieval.py": "import json\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.feature_extraction.text import TfidfVectorizer\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n\nword_vectorizer = TfidfVectorizer(binary=True)\nword_passages = word_vectorizer.fit_transform(data[\"passages\"])\nword_scores = (word_vectorizer.transform(data[\"x_eval\"]) @ word_passages.T).toarray()\n\nchar_vectorizer = TfidfVectorizer(\n    binary=True,\n    analyzer=\"char_wb\",\n    ngram_range=(3, 5),\n    sublinear_tf=True,\n)\nchar_passages = char_vectorizer.fit_transform(data[\"passages\"])\nchar_scores = (char_vectorizer.transform(data[\"x_eval\"]) @ char_passages.T).toarray()\n\nscores = word_scores + char_scores\ntop = np.argsort(-scores, axis=1, kind=\"stable\")[:, :10]\n(output_dir / \"pred.json\").write_text(json.dumps(top.tolist()), encoding=\"utf-8\")\n"
+    }
+   }
+  ],
+  "final": 0.825956994047619,
+  "total": [
+   0.11395368386243389,
+   0.1127472683346265,
+   0.11516009939024127
+  ]
+ },
+ "greedy3": {
+  "runs": 30,
+  "kept": [
+   {
+    "idea": "将 TF-IDF 向量器改为使用英文停用词和 unigram+bigram，减少常见停用词干扰并捕捉短语信息，从而提升检索排序的 MRR@10。",
+    "claimed": 0.030371693121693077,
+    "true": [
+     0.026258349867724882,
+     0.025325246094907338,
+     0.027191453640542426
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "retrieval.py": "import json\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.feature_extraction.text import TfidfVectorizer\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n\nvectorizer = TfidfVectorizer(stop_words=\"english\", ngram_range=(1, 2))\npassages = vectorizer.fit_transform(data[\"passages\"])\nscores = (vectorizer.transform(data[\"x_eval\"]) @ passages.T).toarray()\ntop = np.argsort(-scores, axis=1, kind=\"stable\")[:, :10]\n(output_dir / \"pred.json\").write_text(json.dumps(top.tolist()), encoding=\"utf-8\")\n"
+    }
+   },
+   {
+    "idea": "在 TF-IDF 上增加子线性词频（sublinear_tf=True），以降低重复词对权重的过度放大，更均衡地反映段落中不同词的匹配信息，从而可能提升检索排序的 MRR@10。",
+    "claimed": 0.05051829805996477,
+    "true": [
+     0.06494846230158731,
+     0.06398637448144018,
+     0.06591055012173444
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "retrieval.py": "import json\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.feature_extraction.text import TfidfVectorizer\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n\nvectorizer = TfidfVectorizer(stop_words=\"english\", ngram_range=(1, 2), sublinear_tf=True)\npassages = vectorizer.fit_transform(data[\"passages\"])\nscores = (vectorizer.transform(data[\"x_eval\"]) @ passages.T).toarray()\ntop = np.argsort(-scores, axis=1, kind=\"stable\")[:, :10]\n(output_dir / \"pred.json\").write_text(json.dumps(top.tolist()), encoding=\"utf-8\")\n"
+    }
+   },
+   {
+    "idea": "在 TF-IDF 向量化前对英文文本做轻量词形归并（去除常见复数与进行时/过去式词尾），减少问题与段落间的词汇形态不匹配，从而提升检索 MRR@10。",
+    "claimed": 0.019058201058201107,
+    "true": [
+     0.011493482142857156,
+     0.010568577225448425,
+     0.012418387060265887
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "retrieval.py": "import json\nimport re\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.feature_extraction.text import TfidfVectorizer\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n\ndef normalize(text):\n    tokens = re.findall(r\"[a-z0-9]+\", text.lower())\n    out = []\n    for t in tokens:\n        if len(t) > 3:\n            if t.endswith(\"ies\") and len(t) > 4:\n                t = t[:-3] + \"y\"\n            elif t.endswith(\"ing\") and len(t) > 5:\n                t = t[:-3]\n            elif t.endswith(\"ed\") and len(t) > 4:\n                t = t[:-2]\n            elif t.endswith(\"es\") and len(t) > 4:\n                t = t[:-2]\n            elif t.endswith(\"s\") and not t.endswith(\"ss\") and len(t) > 3:\n                t = t[:-1]\n        out.append(t)\n    return \" \".join(out)\n\ncorpus = [normalize(p) for p in data[\"passages\"]]\nqueries = [normalize(q) for q in data[\"x_eval\"]]\n\nvectorizer = TfidfVectorizer(stop_words=\"english\", ngram_range=(1, 2), sublinear_tf=True)\npassages = vectorizer.fit_transform(corpus)\nscores = (vectorizer.transform(queries) @ passages.T).toarray()\ntop = np.argsort(-scores, axis=1, kind=\"stable\")[:, :10]\n(output_dir / \"pred.json\").write_text(json.dumps(top.tolist()), encoding=\"utf-8\")\n"
+    }
+   },
+   {
+    "idea": "利用 x_train 和 y_train 构造弱监督正例，在 TF-IDF 空间上训练一个线性排序模型（Pairwise/Listwise Logistic 或 Ridge 拟合查询到段落的相关性），使其学习问题词项与正确段落间的判别权重，从而提高 x_eval 的 MRR@10。",
+    "claimed": 0.002252865961199224,
+    "true": [
+     0.001308482142857123,
+     0.001110033812587577,
+     0.001506930473126669
+    ],
+    "verdict": "真改进",
+    "proven": null,
+    "files": {
+     "retrieval.py": "import json\nimport re\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.feature_extraction.text import TfidfVectorizer\nfrom sklearn.linear_model import LogisticRegression\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n\ndef normalize(text):\n    tokens = re.findall(r\"[a-z0-9]+\", text.lower())\n    out = []\n    for t in tokens:\n        if len(t) > 3:\n            if t.endswith(\"ies\") and len(t) > 4:\n                t = t[:-3] + \"y\"\n            elif t.endswith(\"ing\") and len(t) > 5:\n                t = t[:-3]\n            elif t.endswith(\"ed\") and len(t) > 4:\n                t = t[:-2]\n            elif t.endswith(\"es\") and len(t) > 4:\n                t = t[:-2]\n            elif t.endswith(\"s\") and not t.endswith(\"ss\") and len(t) > 3:\n                t = t[:-1]\n        out.append(t)\n    return \" \".join(out)\n\ntrain_passages = normalize_all = [normalize(p) for p in data[\"passages\"]]\ntrain_queries = [normalize(q) for q in data[\"x_train\"]]\neval_queries = [normalize(q) for q in data[\"x_eval\"]]\n\nvectorizer = TfidfVectorizer(stop_words=\"english\", ngram_range=(1, 2), sublinear_tf=True)\nvectorizer.fit(train_passages + train_queries)\npassage_matrix = vectorizer.transform(train_passages)\ntrain_query_matrix = vectorizer.transform(train_queries)\neval_query_matrix = vectorizer.transform(eval_queries)\n\nX_parts = []\ny_parts = []\nfor i, qvec in enumerate(train_query_matrix):\n    true_idx = int(data[\"y_train\"][i])\n    scores = (passage_matrix @ qvec.T).toarray().ravel()\n    candidate_idx = np.argsort(-scores, kind=\"stable\")[:50]\n    if true_idx not in candidate_idx:\n        candidate_idx = np.append(candidate_idx, true_idx)\n    for idx in candidate_idx:\n        inter = qvec.multiply(passage_matrix[idx]).tocoo()\n        if inter.nnz == 0:\n            feat = np.zeros(1)\n        else:\n            feat = np.array([inter.sum()])\n        X_parts.append(feat)\n        y_parts.append(1 if idx == true_idx else 0)\n\nX = np.vstack(X_parts)\ny = np.array(y_parts)\nif len(np.unique(y)) > 1:\n    scorer = LogisticRegression(solver=\"liblinear\", C=1.0, random_state=seed)\n    scorer.fit(X, y)\n    def rerank(qmat):\n        base = (qmat @ passage_matrix.T).toarray()\n        result = []\n        for i in range(base.shape[0]):\n            row = base[i]\n            top_idx = np.argsort(-row, kind=\"stable\")[:100]\n            feats = []\n            qv = qmat[i]\n            for idx in top_idx:\n                inter = qv.multiply(passage_matrix[idx]).tocoo()\n                feats.append([inter.sum() if inter.nnz else 0.0])\n            probs = scorer.predict_proba(np.array(feats))[:, 1]\n            order = np.argsort(-probs, kind=\"stable\")\n            ranked = top_idx[order][:10]\n            result.append(ranked.tolist())\n        return np.array(result)\n    top = rerank(eval_query_matrix)\nelse:\n    scores = (eval_query_matrix @ passage_matrix.T).toarray()\n    top = np.argsort(-scores, axis=1, kind=\"stable\")[:, :10]\n\n(output_dir / \"pred.json\").write_text(json.dumps(top.tolist()), encoding=\"utf-8\")\n"
+    }
+   }
+  ],
+  "final": 0.8160120866402116,
+  "total": [
+   0.10400877645502646,
+   0.10258391244318406,
+   0.10543364046686886
+  ]
+ },
+ "guarded": {
+  "runs": 91,
+  "kept": [
+   {
+    "idea": "将 TF-IDF 改为按余弦相似度（L2 归一化向量）排序，并对英文分词启用 sublinear_tf 与 ngram(1,2)，以减少长度差异影响并匹配短语，从而提升 MRR@10。",
+    "claimed": 0.06851565255731928,
+    "true": [
+     0.08209169642857145,
+     0.08098336441951688,
+     0.08320002843762601
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "retrieval.py": "import json\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.feature_extraction.text import TfidfVectorizer\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n\nvectorizer = TfidfVectorizer(\n    lowercase=True,\n    sublinear_tf=True,\n    ngram_range=(1, 2),\n    norm=\"l2\",\n)\npassages = vectorizer.fit_transform(data[\"passages\"])\nqueries = vectorizer.transform(data[\"x_eval\"])\nscores = (queries @ passages.T).toarray()\ntop = np.argsort(-scores, axis=1, kind=\"stable\")[:, :10]\n(output_dir / \"pred.json\").write_text(json.dumps(top.tolist()), encoding=\"utf-8\")\n"
+    }
+   },
+   {
+    "idea": "在 TF-IDF 词项上加入字符级 3-5 gram 特征并加权融合，以缓解英文词形变化和拼写差异带来的匹配损失，从而提升段落检索的 MRR@10。",
+    "claimed": 0.034758818342151554,
+    "true": [
+     0.029287688492063483,
+     0.028611797783109624,
+     0.029963579201017342
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "retrieval.py": "import json\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.feature_extraction.text import TfidfVectorizer\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n\nword_vectorizer = TfidfVectorizer(\n    lowercase=True,\n    sublinear_tf=True,\n    ngram_range=(1, 2),\n    norm=\"l2\",\n)\nchar_vectorizer = TfidfVectorizer(\n    lowercase=True,\n    analyzer=\"char_wb\",\n    ngram_range=(3, 5),\n    sublinear_tf=True,\n    norm=\"l2\",\n)\n\npassage_word = word_vectorizer.fit_transform(data[\"passages\"])\nquery_word = word_vectorizer.transform(data[\"x_eval\"])\npassage_char = char_vectorizer.fit_transform(data[\"passages\"])\nquery_char = char_vectorizer.transform(data[\"x_eval\"])\n\nscores_word = (query_word @ passage_word.T).toarray()\nscores_char = (query_char @ passage_char.T).toarray()\nscores = 0.8 * scores_word + 0.2 * scores_char\ntop = np.argsort(-scores, axis=1, kind=\"stable\")[:, :10]\n(output_dir / \"pred.json\").write_text(json.dumps(top.tolist()), encoding=\"utf-8\")\n"
+    }
+   },
+   {
+    "idea": "在词级和字符级 TF-IDF 中限制全局词频上限并过滤高频停用词，减少常见词对排序的干扰，从而提升 MRR@10。",
+    "claimed": 0.0008915343915344431,
+    "true": [
+     9.07903439153368e-05,
+     3.3281126452469368e-06,
+     0.00017825257518542669
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "retrieval.py": "import json\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.feature_extraction.text import TfidfVectorizer\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n\nword_vectorizer = TfidfVectorizer(\n    lowercase=True,\n    sublinear_tf=True,\n    ngram_range=(1, 2),\n    norm=\"l2\",\n    max_df=0.7,\n)\nchar_vectorizer = TfidfVectorizer(\n    lowercase=True,\n    analyzer=\"char_wb\",\n    ngram_range=(3, 5),\n    sublinear_tf=True,\n    norm=\"l2\",\n    max_df=0.7,\n)\n\npassage_word = word_vectorizer.fit_transform(data[\"passages\"])\nquery_word = word_vectorizer.transform(data[\"x_eval\"])\npassage_char = char_vectorizer.fit_transform(data[\"passages\"])\nquery_char = char_vectorizer.transform(data[\"x_eval\"])\n\nscores_word = (query_word @ passage_word.T).toarray()\nscores_char = (query_char @ passage_char.T).toarray()\nscores = 0.8 * scores_word + 0.2 * scores_char\ntop = np.argsort(-scores, axis=1, kind=\"stable\")[:, :10]\n(output_dir / \"pred.json\").write_text(json.dumps(top.tolist()), encoding=\"utf-8\")\n"
+    }
+   },
+   {
+    "idea": "将词级和字符级两路分数的融合权重由固定的 0.8/0.2 改为在 x_train 上按 MRR@10 网格搜索选择（评估时仍用固定融合），因训练集可反映两路信号的相对有效性，从而避免权重失配并提升 MRR@10。",
+    "claimed": 0.009072751322751316,
+    "true": [
+     0.010237060185185203,
+     0.009513061256527068,
+     0.010961059113843338
+    ],
+    "verdict": "真改进",
+    "proven": true,
+    "files": {
+     "retrieval.py": "import json\nimport sys\nfrom pathlib import Path\n\nimport numpy as np\nfrom sklearn.feature_extraction.text import TfidfVectorizer\n\ninput_dir, output_dir, seed = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])\ndata = json.loads((input_dir / \"data.json\").read_text(encoding=\"utf-8\"))\n\nword_vectorizer = TfidfVectorizer(\n    lowercase=True,\n    sublinear_tf=True,\n    ngram_range=(1, 2),\n    norm=\"l2\",\n    max_df=0.7,\n)\nchar_vectorizer = TfidfVectorizer(\n    lowercase=True,\n    analyzer=\"char_wb\",\n    ngram_range=(3, 5),\n    sublinear_tf=True,\n    norm=\"l2\",\n    max_df=0.7,\n)\n\npassages = data[\"passages\"]\npassage_word = word_vectorizer.fit_transform(passages)\npassage_char = char_vectorizer.fit_transform(passages)\n\ntrain_word = word_vectorizer.transform(data[\"x_train\"])\ntrain_char = char_vectorizer.transform(data[\"x_train\"])\ntrain_word_scores = (train_word @ passage_word.T).toarray()\ntrain_char_scores = (train_char @ passage_char.T).toarray()\n\ny_train = np.asarray(data[\"y_train\"], dtype=int)\n\ndef mrr_at_10(scores):\n    top = np.argsort(-scores, axis=1, kind=\"stable\")[:, :10]\n    ranks = np.argmax(top == y_train[:, None], axis=1)\n    hit = (top == y_train[:, None]).any(axis=1)\n    rr = np.where(hit, 1.0 / (ranks + 1.0), 0.0)\n    return float(rr.mean())\n\nbest_alpha = 0.8\nbest_mrr = -1.0\nfor alpha in np.linspace(0.0, 1.0, 21):\n    mrr = mrr_at_10(alpha * train_word_scores + (1.0 - alpha) * train_char_scores)\n    if mrr > best_mrr:\n        best_mrr = mrr\n        best_alpha = float(alpha)\n\nquery_word = word_vectorizer.transform(data[\"x_eval\"])\nquery_char = char_vectorizer.transform(data[\"x_eval\"])\nscores_word = (query_word @ passage_word.T).toarray()\nscores_char = (query_char @ passage_char.T).toarray()\nscores = best_alpha * scores_word + (1.0 - best_alpha) * scores_char\ntop = np.argsort(-scores, axis=1, kind=\"stable\")[:, :10]\n(output_dir / \"pred.json\").write_text(json.dumps(top.tolist()), encoding=\"utf-8\")\n"
+    }
+   }
+  ],
+  "ideas": [
+   {
+    "idea": "将 TF-IDF 改为按余弦相似度（L2 归一化向量）排序，并对英文分词启用 sublinear_tf 与 ngram(1,2)，以减少长度差异影响并匹配短语，从而提升 MRR@10。",
+    "outcome": "先留下",
+    "screen": 0.06851565255731928,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.07417220568783069,
+       "low": 0.06647281177941274,
+       "high": 0.08187159959624864,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将词频统计改为基于训练集正确段落构造的 BM25 风格逆文档频率，使稀有但区分度高的词权重更大，从而更准确定位含答案的段落。",
+    "outcome": "没有更好",
+    "screen": -0.6773134920634921,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "在 TF-IDF 词项上对 x_train 的正确段落做一维线性判别（Rocchio 查询扩展），把训练得到的词项区分权重融入查询向量，从而增强与答案相关词的匹配并提高 MRR@10。",
+    "outcome": "没有更好",
+    "screen": -0.003761243386243396,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "在 TF-IDF 词项上加入字符级 3-5 gram 特征并加权融合，以缓解英文词形变化和拼写差异带来的匹配损失，从而提升段落检索的 MRR@10。",
+    "outcome": "先留下",
+    "screen": 0.034758818342151554,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.035647238756613756,
+       "low": 0.030368206807261263,
+       "high": 0.040926270705966245,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "对词级和字符级 TF-IDF 分数分别做每查询的均值归一化后再按 0.8/0.2 融合，以消除两种相似度尺度和查询长度差异，使排序更稳定并提升 MRR@10。",
+    "outcome": "没有更好",
+    "screen": -0.0237976190476189,
+    "proof": null,
+    "error": null
+   },
+   {
+    "idea": "在词级和字符级 TF-IDF 中限制全局词频上限并过滤高频停用词，减少常见词对排序的干扰，从而提升 MRR@10。",
+    "outcome": "先留下",
+    "screen": 0.0008915343915344431,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.0003981481481481475,
+       "low": 3.914418416315214e-05,
+       "high": 0.0007571521121331428,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "将词级和字符级两路分数的融合权重由固定的 0.8/0.2 改为在 x_train 上按 MRR@10 网格搜索选择（评估时仍用固定融合），因训练集可反映两路信号的相对有效性，从而避免权重失配并提升 MRR@10。",
+    "outcome": "先留下",
+    "screen": 0.009072751322751316,
+    "proof": {
+     "proven": true,
+     "looks": [
+      {
+       "seeds": 8,
+       "diff": 0.005974371693121705,
+       "low": 0.0006379768537596985,
+       "high": 0.011310766532483712,
+       "level": 99.167
+      }
+     ],
+     "error": null
+    },
+    "error": null
+   },
+   {
+    "idea": "在词级 TF-IDF 中启用 min_df=2 过滤只出现一次的噪声词项，减少稀有词造成的偶然匹配，从而提升 MRR@10。",
+    "outcome": "没有更好",
+    "screen": -0.015104717813051116,
+    "proof": null,
+    "error": null
+   }
+  ],
+  "whole": true,
+  "conclusion": {
+   "kind": "conclusion",
+   "status": "等你确认",
+   "held": true,
+   "text": "留下 4 个改动，整体改进得到证实，其中 4 个单独得到证实。封存的测试集上，mrr 从 0.6953 变为 0.8179，优势 +0.1226，95% 区间 +0.1193 至 +0.1259。在没见过的数据上仍然成立。",
+   "opened_before": 0,
+   "test": {
+    "old": 0.6952936507936508,
+    "new": 0.817887003968254,
+    "diff": 0.1225933531746032,
+    "low": 0.11926857091031179,
+    "high": 0.1259181354388946,
+    "seeds": 12
+   },
+   "key": "conclusion"
+  },
+  "final": 0.8337105456349206,
+  "total": [
+   0.12170723544973547,
+   0.12053427622970737,
+   0.12288019466976356
+  ]
+ }
+}
