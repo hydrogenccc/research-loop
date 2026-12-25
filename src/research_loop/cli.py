@@ -1,15 +1,13 @@
-"""Command line entry point for claim checks and the local research journal."""
+"""命令行入口：检查已有结果、比较两种方法、让智能体找改进。"""
 
 from __future__ import annotations
 
 import argparse
 import json
 import sys
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
-from uuid import uuid4
 
-from research_loop.campaign import Artifact, Stage
 from research_loop.check import CheckError, check
 from research_loop.check_report import as_dict, as_html, as_text
 from research_loop.journal import Journal
@@ -79,55 +77,10 @@ def main() -> None:
 
     add_commands(commands)
 
-    create = commands.add_parser("create")
-    create.add_argument("title")
-    create.add_argument("question")
-
-    add = commands.add_parser("add")
-    add.add_argument("campaign_id")
-    add.add_argument("stage", choices=[stage.value for stage in Stage])
-    add.add_argument("json_file", type=Path)
-    add.add_argument("--input", action="append", default=[])
-
-    show = commands.add_parser("show")
-    show.add_argument("campaign_id")
-
     args = parser.parse_args()
     if args.command == "check":
         sys.exit(run_check(args))
-    journal = Journal(args.db)
-    code = handle(args, journal)
-    if code is not None:
-        sys.exit(code)
-
-    if args.command == "create":
-        campaign_id = str(uuid4())
-        created_at = datetime.now(UTC).isoformat()
-        journal.create_campaign(campaign_id, args.title, created_at)
-        journal.append_artifact(
-            Artifact.create(
-                campaign_id,
-                Stage.QUESTION,
-                {"question": args.question},
-            )
-        )
-        print(campaign_id)
-        return
-
-    if args.command == "add":
-        artifact = Artifact.create(
-            args.campaign_id,
-            Stage(args.stage),
-            json.loads(args.json_file.read_text(encoding="utf-8")),
-            tuple(args.input),
-        )
-        journal.append_artifact(artifact)
-        print(artifact.id)
-        return
-
-    campaign = journal.get_campaign(args.campaign_id)
-    artifacts = journal.list_artifacts(args.campaign_id)
-    print(json.dumps({"campaign": campaign, "artifacts": artifacts}, ensure_ascii=False, indent=2))
+    sys.exit(handle(args, Journal(args.db)))
 
 
 if __name__ == "__main__":

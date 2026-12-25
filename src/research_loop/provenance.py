@@ -6,7 +6,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PACKAGES = ("networkx", "langgraph", "pypdf")
+PACKAGES = ("numpy", "scikit-learn", "torch")
 
 
 def _git(*args):

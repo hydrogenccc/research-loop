@@ -1,6 +1,6 @@
 # Agent 常见任务：意图识别和检索
 
-由 `evaluation/explore_real.py` 生成。做法和判据在开跑前[登记](AGENT_TASKS_PLAN.md)并提交（`59016b8`），8 组全部公布。
+由 `evaluation/explore_real.py` 生成。做法和判据在开跑前[登记](AGENT_TASKS_PLAN.md)并提交（`84fc11f`），8 组全部公布。
 
 {table}
 

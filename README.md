@@ -60,7 +60,7 @@ uv run --locked --extra demo research-loop explore examples/explore_demo/plan.js
 - **外部智能体能看到什么**：它要联网，所以以你的权限运行，没有完全隔离，但看不到计划所在的文件夹和 Git 历史。macOS 上要关掉它自带的沙箱，两层不能嵌套。
 - **中断后接着跑**：`research-loop resume <编号>`，跑过的训练和问过的想法都不重复。
 - **会发出去什么**：允许修改的代码、计划里的说明、每个想法的结果和报错会发给 DeepSeek 或你指定的智能体，数据文件不会。
-- **没有解决的**：你写的数据划分有没有泄漏，它查不出来；对同一份测试集反复开新探索时，它会写明之前打开过几次，但不会拦。更多取舍见[决策记录](docs/decisions/0006-explore.md)。
+- **没有解决的**：你写的数据划分有没有泄漏，它查不出来；对同一份测试集反复开新探索时，它会写明之前打开过几次，但不会拦。更多取舍见[决策记录](docs/decisions/0003-explore.md)。
 
 ## 比较两种方法
 
@@ -170,23 +170,3 @@ uv run --locked python evaluation/writing_eval.py   # 需要 DeepSeek，收费
 [埋入问题的评测](evaluation/RESULTS.md)用真实训练的分数加人为埋入的问题，共 30 个案例。它说明规则按设计工作，不代表在真实项目里的检出率。数据泄漏、预算不公平、悄悄删掉种子这三个案例都没查出来。用 `evaluation/build_cases.py` 可以重新生成案例。
 
 写结论的评测用真实模型写了 30 份（结果是模拟的），逐稿记录在 `evaluation/writing_runs.json`。常见的错是漏写失败的运行，改稿后都补上了。样本很小，只能说明核对有用，不能说明模型写得有多准。
-
-## 早期的研究工作台
-
-仓库里还保留着最初的演示：空手道俱乐部分群、多项式反变量积分和 BLADE affairs 分析。它们现在只作测试样例，不再扩展。
-
-```bash
-# BLADE 演示需要的数据
-git clone https://github.com/behavioral-data/BLADE references/blade
-git -C references/blade checkout 6118fa8d5007b91aa8c91c518182db82446a4547
-
-# “自动研究”需要 DeepSeek 配置
-cp .env.example .env
-export RESEARCH_MODEL_ENV="$PWD/.env"
-
-uv run --locked research-loop-web   # http://127.0.0.1:4173
-```
-
-每次执行会记下代码提交、是否有未提交改动、Python 和依赖版本。数据库会拒绝修改和删除已有记录，这能防误改，防不了有意篡改。
-
-背景见[中文架构与验收路线](docs/ARCHITECTURE.zh-CN.md)、[能力评测集](docs/RESEARCH_CAPABILITY_EVAL.zh-CN.md)和[文献模块说明](docs/LITERATURE_WORKFLOW.md)。

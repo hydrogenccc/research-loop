@@ -1,6 +1,6 @@
 # 换没用过的数据再测一次
 
-由 `evaluation/explore_real.py` 生成。做法和判据在开跑前[登记](HOLDOUT_PLAN.md)并提交（`b5f8c2c`），8 组全部公布，没有重跑过。挑选和复验规则与 `024fb0a` 相同。
+由 `evaluation/explore_real.py` 生成。做法和判据在开跑前[登记](HOLDOUT_PLAN.md)并提交（`d2b287c`），8 组全部公布，没有重跑过。挑选和复验规则与 `2653130` 相同。
 
 {table}
 
