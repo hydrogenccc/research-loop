@@ -1,34 +1,34 @@
 """出题和打分。智能体看不到这个文件，也改不了。
 
-数据是 scikit-learn 自带的手写数字。固定留出 40% 作测试集，其余的每个种子重新划分训练和验证。
+固定留出 40% 作测试集，其余的每个种子重新划分训练和验证。
 """
 
+import csv
 import json
+import random
 import sys
 from pathlib import Path
 
-import numpy as np
-from sklearn.datasets import load_digits
-
 
 def prepare(split, seed, input_dir, answer_dir):
-    x, y = load_digits(return_X_y=True)
-    order = np.random.RandomState(20261223).permutation(len(y))
-    cut = int(len(y) * 0.6)
-    pool, test = order[:cut], order[cut:]
-    pool = np.random.RandomState(int(seed)).permutation(pool)
-    train, rest = pool[:300], pool[300:]
-    exam = rest if split == "dev" else test
-    np.savez(Path(input_dir) / "data.npz", x_train=x[train], y_train=y[train], x_eval=x[exam])
-    np.save(Path(answer_dir) / "y.npy", y[exam])
+    with Path(__file__).with_name("questions.csv").open(encoding="utf-8") as file:
+        rows = [(r["text"], r["category"]) for r in csv.DictReader(file)]
+    random.Random(20261225).shuffle(rows)
+    cut = int(len(rows) * 0.6)
+    pool, test = rows[:cut], rows[cut:]
+    random.Random(int(seed)).shuffle(pool)
+    train, exam = pool[:600], pool[600:] if split == "dev" else test
+    data = {"x_train": [x for x, _ in train], "y_train": [y for _, y in train], "x_eval": [x for x, _ in exam]}
+    (Path(input_dir) / "data.json").write_text(json.dumps(data), encoding="utf-8")
+    (Path(answer_dir) / "y.json").write_text(json.dumps([y for _, y in exam]), encoding="utf-8")
 
 
 def score(answer_dir, output_dir):
-    truth = np.load(Path(answer_dir) / "y.npy")
-    guess = np.load(Path(output_dir) / "pred.npy", allow_pickle=False)
-    if guess.shape != truth.shape:
-        sys.exit(f"pred.npy 的形状应为 {truth.shape}，实际是 {guess.shape}")
-    print(json.dumps({"accuracy": float((guess == truth).mean())}))
+    truth = json.loads((Path(answer_dir) / "y.json").read_text(encoding="utf-8"))
+    guess = json.loads((Path(output_dir) / "pred.json").read_text(encoding="utf-8"))
+    if not isinstance(guess, list) or len(guess) != len(truth):
+        sys.exit(f"pred.json 应是长度 {len(truth)} 的数组")
+    print(json.dumps({"accuracy": sum(g == t for g, t in zip(guess, truth)) / len(truth)}))
 
 
 {"prepare": prepare, "score": score}[sys.argv[1]](*sys.argv[2:])

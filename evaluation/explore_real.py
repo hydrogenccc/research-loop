@@ -4,7 +4,7 @@
 跑一组：            uv run --locked --extra demo python evaluation/explore_real.py run covtype 0
 汇总：              uv run --locked --extra demo python evaluation/explore_real.py table
 数据集：Covertype（CC BY 4.0）、California Housing，以及后来换的 MiniBooNE 和 Superconductivity（CC BY 4.0，来自 OpenML）。
-由 scikit-learn 下载，不放进仓库。
+Banking77（CC BY 4.0）和 SQuAD 1.1（CC BY-SA 4.0）从作者发布的地址下载。都不放进仓库。
 """
 
 import json
@@ -13,6 +13,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import mean
+from urllib.request import urlretrieve
 
 from explore_sim import MemoryJournal
 
@@ -31,6 +32,17 @@ TASKS = {
                   "x 有 50 列，都是探测器测到的连续量，-999 表示没有测到。y 是 0 或 1。"),
     "superconduct": ("降低超导材料临界温度的预测误差", "mae", True,
                      "x 有 81 列，是由化学式算出的元素性质统计量（均值、加权均值、熵、极差、标准差等）。y 的单位是开尔文。")}
+TEXT_TASKS = {  # 第三轮，见 AGENT_TASKS_PLAN.md
+    "intent": ("提高客服意图识别的准确率", "accuracy", False,
+               "data.json 里有 x_train（600 条英文客户提问）、y_train（意图名，共 77 种）和 x_eval。"
+               "把 x_eval 每条的意图名写成数组，存到 pred.json。可以用 numpy 和 scikit-learn。"),
+    "retrieval": ("提高检索的 MRR@10：给问题，找出含答案的段落", "mrr", False,
+                  "data.json 里有 passages（2067 段英文）、x_train（600 个问题）、y_train（各自正确段落的编号，从 0 开始）和 x_eval。"
+                  "为 x_eval 每个问题给出最多 10 个不重复的段落编号，最可能的排最前，写成二维数组，存到 pred.json。"
+                  "可以用 numpy、scipy 和 scikit-learn。")}
+RAW = {"bank_train.csv": "https://raw.githubusercontent.com/PolyAI-LDN/task-specific-datasets/master/banking_data/train.csv",
+       "bank_test.csv": "https://raw.githubusercontent.com/PolyAI-LDN/task-specific-datasets/master/banking_data/test.csv",
+       "squad.json": "https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v1.1.json"}
 HOLDOUT = ("miniboone", "superconduct")  # 规则定下来以后才用，见 HOLDOUT_PLAN.md
 WAYS = {"greedy": "跑 1 次，涨了就留", "greedy3": "跑 3 次，涨了就留", "guarded": "本项目"}
 
@@ -45,6 +57,10 @@ def download():
         np.save(target / f"{name}_x.npy", x.astype("float32"))
         np.save(target / f"{name}_y.npy", y)
         print(name, x.shape)
+    (target / "raw").mkdir(exist_ok=True)
+    for name, url in RAW.items():
+        urlretrieve(url, target / "raw" / name)
+        print(name)
     for name, number in (("miniboone", 41150), ("superconduct", 43174)):
         x, y = fetch_openml(data_id=number, as_frame=False, parser="liac-arff", return_X_y=True)
         y = (np.char.lower(y.astype(str)) == "true").astype("int64") if name == "miniboone" else y
@@ -55,14 +71,17 @@ def download():
 
 def make_plan(name, rep):
     data = name.removesuffix("_tuned")  # _tuned 从 first_design/housing-0 留下的代码出发，相当于第二晚接着找
-    goal, metric, lower, context = TASKS[data]
+    goal, metric, lower, context = (TASKS | TEXT_TASKS)[data]
+    script, scored = ("text_task.py", [data]) if data in TEXT_TASKS else ("task.py", [])
+    if data in TASKS:
+        context += "训练集 600 行。data.npz 里有 x_train、y_train、x_eval。可以用 numpy 和 scikit-learn。"
     path = HERE / "explore_tasks" / f".plan-{name}-{rep}.json"
     path.write_text(json.dumps({
         "goal": goal, "metric": metric, "lower_is_better": lower, "editable": [f"{name}.py"],
-        "context": context + f"训练集 {600} 行。data.npz 里有 x_train、y_train、x_eval。可以用 numpy 和 scikit-learn。",
-        "prepare": ["{python}", "task.py", "prepare", data, str(rep), "{split}", "{seed}", "{input}", "{answer}"],
+        "context": context,
+        "prepare": ["{python}", script, "prepare", data, str(rep), "{split}", "{seed}", "{input}", "{answer}"],
         "run": ["{python}", f"{name}.py", "{input}", "{output}", "{seed}"],
-        "score": ["{python}", "task.py", "score", "{answer}", "{output}"],
+        "score": ["{python}", script, "score", *scored, "{answer}", "{output}"],
         "ideas": IDEAS, "timeout": 60, "workers": 7}), encoding="utf-8")
     try:
         return load_plan(path)
@@ -146,7 +165,7 @@ def run(name, rep):
     started = time.time()
     loose, runs = {}, {}
     for way, seeds in (("greedy", 1), ("greedy3", 3)):
-        if way == "greedy" or name in HOLDOUT:
+        if way == "greedy" or name in (*HOLDOUT, *TEXT_TASKS):
             loose[way], runs[way] = greedy(plan, original, seeds)
     strict, view, ideas = guarded(plan, original)
     kept_by = loose | {"guarded": strict}
@@ -176,7 +195,8 @@ def run(name, rep):
 def table():
     """两份报告的数字全部从逐组结果里算出来。"""
     runs = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(RUNS.glob("*.json"))]
-    for report, chosen in (("EXPLORE_REAL", [r for r in runs if r["task"] not in HOLDOUT]),
+    for report, chosen in (("EXPLORE_REAL", [r for r in runs if r["task"].removesuffix("_tuned") in ("covtype", "housing")]),
+                           ("EXPLORE_AGENT", [r for r in runs if r["task"] in TEXT_TASKS]),
                            ("EXPLORE_HOLDOUT", [r for r in runs if r["task"] in HOLDOUT])):
         template = HERE / "explore_tasks" / f"{report}.md"
         if chosen and template.exists():

@@ -10,6 +10,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import math
 import re
 import subprocess
 import sys
@@ -23,16 +24,17 @@ from uuid import uuid4
 
 from research_loop import sandbox, study
 from research_loop.campaign import Artifact, Stage
-from research_loop.check import _number, interval
+from research_loop.check import _number, interval, t_quantile
 from research_loop.record import recorder
 from research_loop.study import WAITING, StudyError, schedule
 
 ERROR_RATE = 0.05  # 证实的结论里，出现任何一个假改进的概率上限
 CONFIRM_START = 10_000  # 复验种子从这里开始，不和探索时用过的重复
 TEST_START = 90_000_000
+HOPE = 0.5  # 复验时的乐观程度，见 _hopeless
 KEPT, DROPPED = "先留下", "没有更好"
 BROKEN, REPEATED, NO_ANSWER = "运行失败", "和试过的一样", "没有给出可用的改动"
-DEFAULTS = {"lower_is_better": False, "context": "", "readable": [], "agent": [], "ideas": 12,
+DEFAULTS = {"lower_is_better": False, "context": "", "readable": [], "agent": [], "prove_each": True, "ideas": 12,
             "screen_seeds": 3, "first_seeds": 8, "max_seeds": 32, "test_seeds": 12, "timeout": 120, "workers": 4}
 COMMANDS = {"prepare": ("{input}", "{answer}", "{seed}", "{split}"), "run": ("{input}", "{output}", "{seed}"),
             "score": ("{answer}", "{output}")}
@@ -63,8 +65,11 @@ def load_plan(path):
     for name in ("goal", "metric"):
         if not isinstance(plan.get(name), str) or not plan[name].strip():
             raise StudyError(f"计划缺少 {name}")
-    if not isinstance(plan["context"], str) or not isinstance(plan["lower_is_better"], bool):
-        raise StudyError("context 必须是文字，lower_is_better 必须是 true 或 false")
+    if not isinstance(plan["context"], str):
+        raise StudyError("context 必须是文字")
+    for name in ("lower_is_better", "prove_each"):
+        if not isinstance(plan[name], bool):
+            raise StudyError(f"{name} 必须是 true 或 false")
     for name in ("editable", "readable", "agent"):
         if not isinstance(plan[name], list) or not all(isinstance(x, str) for x in plan[name]):
             raise StudyError(f"{name} 要写成文字数组")
@@ -254,6 +259,14 @@ def strictness(looks, tests):
     return 0.025 / (ERROR_RATE / tests / looks)
 
 
+def _hopeless(diff, margin, seeds, most, looks):
+    """真实差距就算比目前看到的大一些（HOPE 倍标准误），跑满种子也证实不了。"""
+    def quantile(n):
+        return t_quantile(1 - 0.025 / looks, n - 1)
+    error = margin / quantile(seeds)
+    return diff + HOPE * error < quantile(most) * error * math.sqrt(seeds / most)
+
+
 class Lab:
     """带记录的实验室：同一份代码、同一个种子只跑一次，中断后从记录里接着用。"""
 
@@ -308,8 +321,8 @@ class Lab:
             seen.append({"seeds": point, "diff": diff, "low": low, "high": high, "level": round(100 - 5 / looks, 3)})
             if low > 0:
                 return True, seen, None
-            if diff <= 0:  # 已经看不出优势，不必花钱跑完。提前放弃不会增加假改进。
-                break
+            if diff <= 0 or _hopeless(diff, high - diff, point, points[-1], looks):
+                break  # 提前放弃只会少报，不会增加假改进
         return False, seen, None
 
 
@@ -423,7 +436,7 @@ def _confirm(lab, chain, looks):
 
     whole = test("proof-all", chain[-1], chain[0], 1)
     lab.tell("整体" + ("得到证实" if whole["proven"] else "没有得到证实"))
-    if whole["proven"]:
+    if whole["proven"] and lab.plan.get("prove_each", True):
         if len(chain) == 2:  # 只有一个改动时，它就是整体
             lab.once(Stage.ANALYSIS, "proof-1", lambda: {k: whole[k] for k in ("kind", "proven", "looks", "error")})
         else:
@@ -454,8 +467,9 @@ def _finish(lab, chain, proof):
         why = f"复验时运行失败：{proof['error']}" if proof["error"] else "换一批种子后看不出优势"
         return {"kind": "conclusion", "status": "没有找到改进", "test": None,
                 "text": f"探索时留下了 {kept} 个看起来更好的改动，但{why}，不建议采用。测试集没有打开。"}
-    proven = sum(lab.kept[f"proof-{i}"]["proven"] for i in range(1, kept + 1))
-    head = f"留下 {kept} 个改动，整体改进得到证实，其中 {proven} 个单独得到证实。"
+    steps = [lab.kept[f"proof-{i}"]["proven"] for i in range(1, kept + 1) if f"proof-{i}" in lab.kept]
+    head = f"留下 {kept} 个改动，整体改进得到证实，" + (
+        f"其中 {sum(steps)} 个单独得到证实。" if steps else "没有逐个复验。")
     (new, old), rows = lab.values((chain[-1], chain[0]), "test", range(TEST_START, TEST_START + plan["test_seeds"]))
     error = next((r["error"] for r in rows[0] + rows[1] if r["status"] != "ok"), None)
     if error:

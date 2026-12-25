@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from research_loop import sandbox
-from research_loop.explore import (BROKEN, DROPPED, KEPT, NO_ANSWER, REPEATED, TEST_START, any_decide, any_overview,
+from research_loop.check import t_quantile
+from research_loop.explore import (BROKEN, DROPPED, KEPT, NO_ANSWER, REPEATED, TEST_START, _hopeless, any_decide, any_overview,
                                    explore, load_plan)
 from research_loop.journal import Journal
 from research_loop.study import WAITING, StudyError
@@ -93,6 +94,18 @@ class ExploreTest(unittest.TestCase):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         subprocess.run(["git", "apply", "-"], cwd=self.root, input=view["diff"], text=True, check=True)
         self.assertEqual((self.root / "model.py").read_text(), model(1)["model.py"])
+
+    def test_proving_each_change_is_optional(self):
+        _, view = self.go(model(1), model(2), prove_each=False)
+        self.assertEqual((view["kept"], view["proven"], view["status"]), (2, 0, WAITING))
+        self.assertIn("没有逐个复验", view["conclusion"]["text"])
+        self.assertEqual([idea["proof"] for idea in view["ideas"]], [None, None])
+
+    def test_hopeless_confirmation_stops_early(self):
+        # 跑满 32 个种子时，优势 0.1 倍波动证实不了，优势 1 倍可以。
+        margin = t_quantile(.975, 7) / 8 ** .5
+        self.assertTrue(_hopeless(.1, margin, 8, 32, 1))
+        self.assertFalse(_hopeless(1, margin, 8, 32, 1))
 
     def test_reopening_the_same_test_set_is_disclosed(self):
         _, first = self.go(model(1))

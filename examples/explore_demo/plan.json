@@ -1,7 +1,7 @@
 {
-  "goal": "只有 300 张训练图片时，提高手写数字的识别准确率",
+  "goal": "提高客服意图识别的准确率",
   "metric": "accuracy",
-  "context": "输入 data.npz 里有 x_train（n×64，8×8 灰度图，取值 0 到 16）、y_train 和 x_eval。可以用 numpy 和 scikit-learn。",
+  "context": "data.json 里有 x_train（600 条英文客户提问）、y_train（意图名，共 77 种）和 x_eval。把 x_eval 每条的意图名写成数组，存到 pred.json。可以用 numpy 和 scikit-learn。",
   "editable": ["model.py"],
   "prepare": ["{python}", "task.py", "prepare", "{split}", "{seed}", "{input}", "{answer}"],
   "run": ["{python}", "model.py", "{input}", "{output}", "{seed}"],

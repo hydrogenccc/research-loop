@@ -100,7 +100,8 @@ def measure(way, chance):
 
 
 WAYS = {"跑一次，涨了就留": greedy, "跑 3 次取平均，涨了就留": lambda *a: greedy(*a, seeds=3),
-        "跑 9 次取平均，涨了就留": lambda *a: greedy(*a, seeds=9), "本项目": guarded}
+        "跑 9 次取平均，涨了就留": lambda *a: greedy(*a, seeds=9), "本项目": guarded,
+        "本项目，不逐个复验": lambda plan, *a: guarded(plan | {"prove_each": False}, *a)}
 
 
 def table():
