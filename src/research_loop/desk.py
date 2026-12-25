@@ -18,7 +18,6 @@ from research_loop.journal import Journal
 from research_loop.explore import any_decide, any_overview, list_studies
 from research_loop.study import StudyError
 
-ROOT = Path(__file__).resolve().parents[2]
 MAX_BODY = 20_000_000
 
 
@@ -98,7 +97,7 @@ def decide_study(journal, study_id, body):
 
 
 def handler(journal, port, token):
-    page = (ROOT / "web" / "desk.html").read_text(encoding="utf-8").replace("__TOKEN__", token)
+    page = Path(__file__).with_name("desk.html").read_text(encoding="utf-8").replace("__TOKEN__", token)
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     class Handler(BaseHTTPRequestHandler):
