@@ -433,6 +433,8 @@ def _try(lab, propose, index, best, tried, history):
                 answer = propose(plan, best, history, broken, calls.append)
                 check_proposal(answer, plan["editable"])
             except ValueError as problem:  # 格式一直不对只算这个想法作废，断网等故障要停下
+                if plan.get("agent") and index == 0:  # 多半是没登录、没设密钥，别等到早上才发现一整晚都跑空了
+                    raise StudyError(f"第一个想法就没有按要求交回来，先检查智能体能不能单独运行，再用 resume 接着跑。{problem}") from problem
                 answer, error = {"idea": "（没有给出可用的改动）", "files": {}}, str(problem)
             # 模型常漏掉文件末尾的换行，补上，免得补丁里多出无关的改动。
             files = {name: text if text.endswith("\n") else text + "\n" for name, text in answer["files"].items()}

@@ -211,12 +211,12 @@ class ExploreTest(unittest.TestCase):
         _, view = self.go([link, {"model.py": link["model.py"] + "\n"}])
         self.assertIn("输出里有链接", view["ideas"][0]["error"])
 
-    def agent(self, body, *extra):
+    def agent(self, body, *extra, **changes):
         home = TemporaryDirectory()  # 智能体自己的程序不在题目文件夹里
         self.addCleanup(home.cleanup)
         script = Path(home.name).resolve() / "agent.py"
         script.write_text("import json, sys\nfrom pathlib import Path\nprompt = sys.stdin.read()\n" + body, encoding="utf-8")
-        plan, files = self.plan(agent=[sys.executable, str(script), *extra])
+        plan, files = self.plan(agent=[sys.executable, str(script), *extra], **changes)
         return explore(self.journal, plan, files, isolated=False)
 
     def test_another_agent_can_propose(self):
@@ -235,10 +235,19 @@ class ExploreTest(unittest.TestCase):
         self.assertEqual((self.outcomes(view), view["ideas"][0]["idea"]), ([KEPT], "提高水平"))
         self.assertIn("+level = 1", view["ideas"][0]["diff"])
 
-    def test_agent_that_changes_nothing_gets_no_credit(self):
-        view = any_overview(self.journal, self.agent("print('{\"idea\": \"什么也没改\"}')"))
-        self.assertEqual((self.outcomes(view), view["model_calls"]), ([NO_ANSWER], 3))
-        self.assertRegex(view["ideas"][0]["error"], "(?s)什么也没改.*没有任何改动")
+    def test_agent_that_fails_at_once_stops_and_can_be_resumed(self):
+        with self.assertRaisesRegex(StudyError, "(?s)第一个想法.*什么也没改.*没有任何改动"):
+            self.agent("print('{\"idea\": \"什么也没改\"}')")
+        study = self.journal.list_campaigns()[0]["id"]
+        self.assertEqual(any_overview(self.journal, study)["ideas"], [])  # 没有记成一个想法，修好后从头试
+        explore(self.journal, study_id=study, propose=self.propose(model(1)))
+        self.assertEqual(self.outcomes(any_overview(self.journal, study)), [KEPT])
+
+    def test_later_idea_without_changes_only_loses_that_idea(self):
+        view = any_overview(self.journal, self.agent(
+            "code = Path('model.py'); code.write_text(code.read_text().replace('level = 0', 'level = 1'))\n"
+            "print('{\"idea\": \"提高水平\"}')", ideas=2))
+        self.assertEqual((self.outcomes(view), view["model_calls"]), ([KEPT, NO_ANSWER], 4))
 
     @unittest.skipUnless(sandbox.available(), "这台电脑没有隔离环境")
     def test_agent_cannot_see_the_exam(self):
@@ -253,10 +262,9 @@ class ExploreTest(unittest.TestCase):
             self.agent(look + "sys.exit(f'看到了 {len(seen)} 处')")
 
     def test_file_swapped_for_a_link_is_not_followed(self):
-        view = any_overview(self.journal, self.agent(
-            f"code = Path('model.py'); code.unlink(); code.symlink_to({str(self.root / 'task.py')!r})\n"
-            "print(json.dumps({'idea': '换成链接'}))"))
-        self.assertEqual(self.outcomes(view), [NO_ANSWER])
+        with self.assertRaisesRegex(StudyError, "没有任何改动"):
+            self.agent(f"code = Path('model.py'); code.unlink(); code.symlink_to({str(self.root / 'task.py')!r})\n"
+                       "print(json.dumps({'idea': '换成链接'}))")
 
     def test_failing_agent_stops_so_it_can_be_resumed(self):
         with self.assertRaisesRegex(OSError, "没有登录"):
