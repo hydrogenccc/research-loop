@@ -252,6 +252,14 @@ def _prompt(plan, files, history, broken, in_folder=False):
         f"当前代码：{json.dumps(files, ensure_ascii=False)}\n")
     model = plan.get("model")
     limits = (f"只能问 {model['name']} 这一个模型，每次运行最多问 {model['calls']} 次。" if model else "只用一个线程。")
+    draft = "" if not broken else (f"上一稿“{broken['idea']}”运行失败：{broken['error']}\n" + (
+        "文件夹里已经是上一稿的代码。" if in_folder else f"上一稿代码：{json.dumps(broken['files'], ensure_ascii=False)}\n"))
+    if plan.get("remove"):
+        return (
+            "现在的代码是几次改动叠起来的，其中有几次没有证实有用。请只去掉这几次改动，效果和当初没做过它们一样；"
+            "要保留的改动原样留下，不要改别的地方，也不要加新东西。保留的改动要用到的几行可以留着。\n"
+            f"要去掉的：{json.dumps(plan['remove']['drop'], ensure_ascii=False)}\n要保留的：{json.dumps(plan['remove']['keep'], ensure_ascii=False)}\n"
+            f"{answer}{draft}{'请修好它。' if broken else ''}")
     prompt = (
         f"你在改进{'一个会问大模型的智能体' if model else '一段机器学习代码'}。目标：{plan['goal']}\n指标 {plan['metric']}，{better}。\n{plan['context']}\n"
         "每次只做一个改动，说清为什么可能有效。代码在隔离环境里运行，不能联网，只能用已有的库，"
@@ -259,12 +267,7 @@ def _prompt(plan, files, history, broken, in_folder=False):
         f"{answer}试过的想法和结果：{json.dumps(history, ensure_ascii=False)}\n")
     if plan.get("notes"):
         prompt += f"现在的代码在开发题上的情况：\n{plan['notes']}\n"
-    if broken:
-        draft = "文件夹里已经是上一稿的代码。" if in_folder else f"上一稿代码：{json.dumps(broken['files'], ensure_ascii=False)}\n"
-        prompt += f"上一稿“{broken['idea']}”运行失败：{broken['error']}\n{draft}请修好它，不要换想法。"
-    else:
-        prompt += "请提出一个没试过的新改动。"
-    return prompt
+    return prompt + (f"{draft}请修好它，不要换想法。" if broken else "请提出一个没试过的新改动。")
 
 
 def deepseek_propose(plan, files, history, broken, on_call):
@@ -371,6 +374,7 @@ class Lab:
         self.answers = Answers(journal.path.with_name(journal.path.stem + "-answers.sqlite3")) if plan.get("model") else None
         self.save = recorder(journal, study_id, records[-1]["id"])
         self.original = code_id(records[0]["content"]["files"]) if "files" in records[0]["content"] else None
+        self.unit = "提交" if records[0]["content"].get("commits") else "改动"
         self.done, self.kept, self.paid = {}, {}, 0
         for r in records:
             c = r["content"]
@@ -454,10 +458,11 @@ class Lab:
 # ---------- 流程 ----------
 
 def explore(journal, plan=None, files=None, study_id=None, propose=None, isolated=True, tell=lambda text: None,
-            commits=None, budget=None):
+            commits=None, untangle=False, budget=None):
     """开始或接着跑一次探索，返回编号。propose 不填时，按计划用 agent 命令或 DeepSeek。
 
-    给了 commits（见 read_commits）就不再找想法，直接把这些提交逐个复验。budget 临时换掉计划里的花费上限。
+    给了 commits（见 read_commits）就不再找想法，直接把这些提交逐个复验。这时默认不把代码发给模型；
+    untangle 表示提交缠在一起、程序拆不开时，可以让模型来拆。budget 临时换掉计划里的花费上限。
     """
     if study_id is None:
         _check_isolation(isolated)
@@ -465,7 +470,7 @@ def explore(journal, plan=None, files=None, study_id=None, propose=None, isolate
         journal.create_campaign(study_id, plan["goal"], datetime.now(UTC).isoformat())
         journal.append_artifact(Artifact.create(study_id, Stage.QUESTION,
                                                 {"explore": plan, "files": files, "isolated": isolated}
-                                                | ({"commits": commits} if commits else {})))
+                                                | ({"commits": commits, "untangle": untangle} if commits else {})))
     records = _records(journal, study_id)
     start = records[0]["content"]
     plan, original = start["explore"], start["files"]
@@ -480,7 +485,7 @@ def explore(journal, plan=None, files=None, study_id=None, propose=None, isolate
         if _digest(_inside(Path(plan["folder"]), name).read_bytes()) != digest:
             raise StudyError(f"{name} 在探索开始后被改过，结果前后不能比较。请新开一次探索")
     lab = Lab(plan, journal, study_id, records, start["isolated"], tell)
-    lab.opened = _opened_before(journal, study_id, plan)
+    lab.opened = _opened_before(journal, study_id, plan, start.get("commits"))
     lab.once(Stage.EXPERIMENT_SPEC, "spec", lambda: {
         "look_at": "每批都看" if plan.get("by_item") else schedule(plan), "error_rate": ERROR_RATE,
         "test": "封存到最后，分批打开，只用来复验" if plan.get("by_item") else "封存到最后，只运行一次"})
@@ -490,8 +495,8 @@ def explore(journal, plan=None, files=None, study_id=None, propose=None, isolate
         chain = _search(lab, original, propose)
     if plan.get("by_item") and len(chain) > 1:
         _prove(lab, chain)
-        _lean(lab, chain)
-        end = lambda: _report(lab, chain, bool(start.get("commits")))
+        _lean(lab, chain, None if start.get("commits") and not start.get("untangle") else propose)
+        end = lambda: _report(lab, chain)
     else:
         proof = _confirm(lab, chain) if len(chain) > 1 else None
         end = lambda: _finish(lab, chain, proof)
@@ -689,7 +694,7 @@ def _prove(lab, chain):
             found["1"] = found["all"]
         for name, one in found.items():
             lab.once(Stage.ANALYSIS, f"proof-{name}", lambda: one)
-            lab.tell(("整体" if name == "all" else f"第 {name} 个改动") + f"：{one['verdict']}")
+            lab.tell(("整体" if name == "all" else f"第 {name} 个{lab.unit}") + f"：{one['verdict']}")
     return lab.kept["proof-all"]
 
 
@@ -715,10 +720,40 @@ def _undo(files, new, old):
     return out
 
 
-def _lean(lab, chain):
+def _untangle(lab, chain, files, drop, keep, propose):
+    """让模型从 files 里去掉 drop 这几步，留下 keep。拆得对不对不用相信它，后面会换新题检验。拆不成返回 None。"""
+    titles = [lab.kept[f"idea-{v['index']}-1"]["idea"] for v in lab.kept.values()
+              if v.get("kind") == "verdict" and v["outcome"] == KEPT]
+
+    def about(steps):
+        return [{"说明": titles[i - 1], "补丁": diff_text(chain[i - 1], chain[i])} for i in steps]
+    plan, broken = lab.plan | {"remove": {"drop": about(drop), "keep": about(keep)}}, None
+    for attempt in (1, 2):
+        def ask():
+            calls, error = [], None
+            try:
+                answer = propose(plan, files, [], broken, calls.append)
+                check_proposal(answer, plan["editable"])
+            except ValueError as problem:
+                answer, error = {"idea": "", "files": {}}, str(problem)
+            made = {name: text if text.endswith("\n") else text + "\n" for name, text in answer["files"].items()}
+            return {"kind": "untangle", "idea": answer["idea"], "files": made, "error": error, "calls": calls}
+        answer = lab.once(Stage.HYPOTHESES, f"untangle-{attempt}", ask)
+        new = files | answer["files"]
+        if answer["error"] or new == files:
+            return None
+        _, rows = lab.values((new,), "dev", range(plan["screen_seeds"]))
+        error = next((r["error"] for r in rows[0] if r["status"] != "ok"), None)
+        if not error:
+            return new
+        broken = {"idea": answer["idea"], "files": answer["files"], "error": error}
+    return None
+
+
+def _lean(lab, chain, propose):
     """只留真有用的改动，做成精简版，再换一批新题，和原来的、全部留下的各比一次。
 
-    去掉哪些是看着前一批题定的，所以必须换新题，不然精简版会占便宜。
+    去掉哪些是看着前一批题定的，所以必须换新题，不然精简版会占便宜。程序拆不开的，有 propose 就让模型拆。
     """
     plan = lab.plan
     steps = {i: lab.kept.get(f"proof-{i}") for i in range(1, len(chain))}
@@ -726,13 +761,17 @@ def _lean(lab, chain):
         return
 
     def make():
-        files, gone, stuck = chain[-1], [], []
+        files, gone, stuck, by_model = chain[-1], [], [], []
         for i in sorted(steps, reverse=True):  # 从后往前去，前面的才不会被后面的挡住
             if not steps[i]["proven"]:
                 less = _undo(files, chain[i], chain[i - 1])
                 files = less or files
-                (gone if less else stuck).append(i)
-        return {"kind": "lean", "files": files, "gone": gone[::-1], "stuck": stuck[::-1]}
+                (gone if less else stuck).insert(0, i)
+        if stuck and propose:
+            split = _untangle(lab, chain, files, stuck, [i for i in steps if steps[i]["proven"]], propose)
+            if split:
+                files, gone, stuck, by_model = split, sorted(gone + stuck), [], stuck
+        return {"kind": "lean", "files": files, "gone": gone, "stuck": stuck, "by_model": by_model}
     made = lab.once(Stage.HYPOTHESES, "lean", make)
     if not made["gone"]:
         return
@@ -742,7 +781,7 @@ def _lean(lab, chain):
                        range(first, first + plan["lean_seeds"]))
         for name, one in found.items():
             lab.once(Stage.ANALYSIS, f"proof-{name}", lambda: one)
-    lab.tell(f"精简版去掉了第 {'、'.join(map(str, made['gone']))} 个改动，和原来的比：{lab.kept['proof-lean']['verdict']}")
+    lab.tell(f"精简版去掉了第 {'、'.join(map(str, made['gone']))} 个{lab.unit}，和原来的比：{lab.kept['proof-lean']['verdict']}")
 
 
 def _averages(lab, versions, batches):
@@ -750,11 +789,11 @@ def _averages(lab, versions, batches):
     return [mean(x for r in line for x in r["items"].values()) for line in rows]
 
 
-def _report(lab, chain, commits):
+def _report(lab, chain):
     """按题复验的结论。复验用的就是封存的题，所以不用再另开测试集。"""
-    plan, whole, changes = lab.plan, lab.kept["proof-all"], len(chain) - 1
+    plan, whole, changes, unit = lab.plan, lab.kept["proof-all"], len(chain) - 1, lab.unit
+    commits = unit == "提交"
     verdicts = [lab.kept[f"proof-{i}"]["verdict"] for i in range(1, changes + 1) if f"proof-{i}" in lab.kept]
-    unit = "提交" if commits else "改动"
     head = f"复验了 {changes} 个提交。" if commits else f"留下 {changes} 个改动。"
     each = "逐个看：" + "，".join(f"{verdicts.count(v)} 个{v}" for v in (BETTER, WORSE, UNSURE, BROKEN) if v in verdicts) + "。"
     lean, checked = lab.kept.get("lean"), lab.kept.get("proof-lean")
@@ -773,6 +812,8 @@ def _report(lab, chain, commits):
         a, b = checked["looks"][-1], lab.kept["proof-lean-all"]["looks"][-1]
         text += (f"\n精简版去掉了第 {'、'.join(map(str, lean['gone']))} 个{unit}。换 {a['items']} 道新题再验：比原来 {a['diff']:+.4g}"
                  f"（{a['low']:+.4g} 至 {a['high']:+.4g}），比全部留下 {b['diff']:+.4g}（{b['low']:+.4g} 至 {b['high']:+.4g}）。")
+        if lean["by_model"]:
+            text += f"第 {'、'.join(map(str, lean['by_model']))} 个和别的改动缠在一起，是让模型拆开的。"
     if lean and lean["stuck"]:
         text += f"第 {'、'.join(map(str, lean['stuck']))} 个{unit}和别的改动缠在一起，没法自动去掉。"
     if not commits and not held:
@@ -784,12 +825,14 @@ def _report(lab, chain, commits):
                      "items": look["items"]}}
 
 
-def _opened_before(journal, study_id, plan):
-    """同样的出题方式，测试集在别的探索里开过几次。看得越多，越可能碰巧通过。"""
+def _opened_before(journal, study_id, plan, commits):
+    """同样的出题方式，测试集在别的探索里开过几次。看得越多，越可能碰巧通过。同样的提交重新复验不算。"""
     count = 0
     for item in journal.list_campaigns():
         records = journal.list_artifacts(item["id"]) if item["id"] != study_id else []
         other = records[0]["content"].get("explore") if records else None
+        if commits and records and records[0]["content"].get("commits") == commits:
+            continue
         if other and all(other[k] == plan[k] for k in ("folder", "prepare", "locked")):
             count += any(r["content"].get("split") == "test" for r in records)
     return count
@@ -856,7 +899,7 @@ def overview(journal, study_id):
     start = records[0]["content"]
     plan, best = start["explore"], start["files"]
     ideas, kept, runs = {}, [], [r["content"] for r in records if r["stage"] == Stage.EXECUTION]
-    calls, proofs, lean = [], {}, None
+    calls, proofs, lean, stuck = [], {}, None, []
     for r in records:
         c = r["content"]
         if c.get("kind") == "idea":
@@ -870,8 +913,13 @@ def overview(journal, study_id):
             if c["outcome"] == KEPT:
                 best = item["files"]
                 kept.append(item)
-        elif c.get("kind") == "lean" and c["gone"]:
-            lean = {"gone": c["gone"], "stuck": c["stuck"], "diff": diff_text(start["files"], c["files"]), "code": code_id(c["files"])}
+        elif c.get("kind") == "untangle":
+            calls += c["calls"]
+        elif c.get("kind") == "lean":
+            stuck = c["stuck"]
+            if c["gone"]:
+                lean = {k: c[k] for k in ("gone", "stuck", "by_model")} | {
+                    "diff": diff_text(start["files"], c["files"]), "code": code_id(c["files"])}
         elif c.get("kind") == "proof":
             proofs[c["key"].removeprefix("proof-")] = {k: c.get(k) for k in ("proven", "verdict", "looks", "error")}
     costs = _costs(plan, runs)
@@ -892,7 +940,7 @@ def overview(journal, study_id):
             "started": records[0]["created_at"], "look_at": schedule(plan), "ideas": list(ideas.values()),
             "status": decision["decision"] if decision else end["status"] if end else "没有跑完",
             "conclusion": end, "decision": decision, "diff": diff_text(start["files"], best),
-            "proven_diff": lean["diff"] if lean else proven_diff, "lean": lean,
+            "proven_diff": lean["diff"] if lean else proven_diff, "lean": lean, "stuck": stuck,
             "unproven_tail": len(kept) - last if proven_diff and not lean else 0,
             "kept": len(kept), "proven": sum(bool(i["proof"] and i["proof"]["proven"]) for i in kept),
             "whole": proofs.get("all"),

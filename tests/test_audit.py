@@ -47,6 +47,8 @@ questions = json.load(open(sys.argv[1] + "/x.json"))
 got = {{q: int(random.Random(q).random() < .4 + .3 * A - .25 * C) for q in questions}}
 json.dump(got, open(sys.argv[2] + "/y.json", "w"))
 """
+# 两个开关挨着写，改了一个就没法单独去掉另一个。
+TANGLED = PARTS.replace("\n\n\nB", "\nB")
 
 
 @unittest.skipUnless(sandbox.available(), "这台电脑没有可用的隔离环境")
@@ -77,10 +79,14 @@ class AuditTest(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-q", "-m", title)
 
-    def audit(self, span="start..main"):
+    def parts(self, title, code=PARTS, **on):
+        (self.root / "agent.py").write_text(code.format(**{"a": 0, "b": 0, "c": 0} | on), encoding="utf-8")
+        self.git("commit", "-qam", title)
+
+    def audit(self, span="start..main", **more):
         plan, _ = load_plan(self.root / "plan.json")
         files, commits = read_commits(plan, span)
-        return overview(self.journal, explore(self.journal, plan, files, commits=commits))
+        return overview(self.journal, explore(self.journal, plan, files, commits=commits, **more))
 
     def test_tells_which_commits_really_helped(self):
         self.commit(.7, "真的更好")
@@ -114,14 +120,11 @@ class AuditTest(unittest.TestCase):
         self.assertEqual((view["lean"]["gone"], view["lean"]["proof"]["verdict"]), ([2], BETTER))  # 去掉它，前面的仍然能交
 
     def test_lean_version_keeps_only_what_helped(self):
-        def parts(title, **on):
-            (self.root / "agent.py").write_text(PARTS.format(**{"a": 0, "b": 0, "c": 0} | on), encoding="utf-8")
-            self.git("commit", "-qam", title)
-        parts("整理代码")
+        self.parts("整理代码")
         self.git("branch", "-f", "start")
-        parts("没用", b=1)
-        parts("有用", b=1, a=1)
-        parts("有害", b=1, a=1, c=1)
+        self.parts("没用", b=1)
+        self.parts("有用", b=1, a=1)
+        self.parts("有害", b=1, a=1, c=1)
         view = self.audit()
         self.assertEqual([i["proof"]["verdict"] for i in view["ideas"]], [UNSURE, BETTER, WORSE])
         lean = view["lean"]
@@ -135,6 +138,33 @@ class AuditTest(unittest.TestCase):
         tested = {r["seed"] for r in self.runs() if r["code"] not in self.versions()}
         self.assertTrue(tested and min(tested) >= 8)
         self.assertIn("精简版去掉了第 1、3 个提交", view["conclusion"]["text"])
+
+    def test_model_may_split_tangled_commits_only_when_allowed(self):
+        self.parts("整理代码", TANGLED)
+        self.git("branch", "-f", "start")
+        self.parts("没用", TANGLED, b=1)
+        self.parts("有用", TANGLED, b=1, a=1)
+        asked = []
+
+        def split(plan, files, history, broken, on_call):
+            asked.append((plan["remove"], broken))
+            on_call({"input_tokens": 5, "output_tokens": 1})
+            code = "raise SystemExit('拆坏了')\n" if len(asked) == 1 else TANGLED.format(a=1, b=0, c=0)
+            return {"idea": "去掉没用的", "files": {"agent.py": code}}
+        view = self.audit(propose=split)
+        self.assertEqual((asked, view["lean"], view["stuck"]), ([], None, [1]))  # 没说可以，就不把代码发出去
+        self.assertIn("没法自动去掉", view["conclusion"]["text"])
+
+        view = self.audit(propose=split, untangle=True)
+        self.assertEqual([[x["说明"] for x in asked[0][0][k]] for k in ("drop", "keep")], [["没用"], ["有用"]])
+        self.assertIn("拆坏了", asked[1][1]["error"])  # 第一稿跑不起来，把报错给它修一次
+        lean = view["lean"]
+        self.assertEqual((len(asked), lean["gone"], lean["by_model"], view["stuck"]), (2, [1], [1], []))
+        self.assertIn("+A = 1", lean["diff"])
+        self.assertNotIn("+B = 1", lean["diff"])
+        self.assertEqual((lean["proof"]["verdict"], view["model_calls"]), (BETTER, 2))
+        self.assertIn("是让模型拆开的", view["conclusion"]["text"])
+        self.assertNotIn("打折扣", view["conclusion"]["text"])  # 同样的提交再验一遍，不算多看了一次考题
 
     def runs(self):
         study = self.journal.list_campaigns()[0]["id"]
@@ -176,7 +206,7 @@ class AuditTest(unittest.TestCase):
 
     def test_command_line(self):
         self.commit(.75, "真的更好")
-        args = Namespace(command="audit", plan=self.root / "plan.json", span="start..", no_isolation=False)
+        args = Namespace(command="audit", plan=self.root / "plan.json", span="start..", no_isolation=False, untangle=False)
         with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
             self.assertEqual(handle(args, self.journal), 0, err.getvalue())
         self.assertIn("逐个复验 1 个提交", out.getvalue())

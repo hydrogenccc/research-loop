@@ -122,15 +122,12 @@ def run(task, rep, tell=print):
     for item, version in zip(kept, chain[1:], strict=True):
         (folder / "agent.py").write_text(version["agent.py"], encoding="utf-8")
         git("commit", "-am", item["idea"][:200])
-    calls = [c for r in journal.list_artifacts("search") for c in r["content"].get("calls", [])]
     record = {"task": task, "rep": rep, "began": began,
               "ideas": [{k: i[k] for k in ("idea", "outcome", "screen", "error", "diff")} for i in ideas],
-              "dev": [lab.done[code_id(v), "dev", 0]["value"] for v in chain], "chain": [v["agent.py"] for v in chain],
-              "proposing": {"calls": len(calls), "input": sum(c["input_tokens"] for c in calls),
-                            "output": sum(c["output_tokens"] for c in calls)}}
+              "dev": [lab.done[code_id(v), "dev", 0]["value"] for v in chain], "chain": [v["agent.py"] for v in chain]}
     if kept:
         original, commits = read_commits(plan, "main..agent")
-        study = explore(journal, capped(plan, task, folder), original, tell=tell, commits=commits)
+        study = explore(journal, capped(plan, task, folder), original, tell=tell, commits=commits, untangle=True)
         view = overview(journal, study)
         lean = next((r["content"] for r in journal.list_artifacts(study) if r["content"].get("key") == "lean"), None)
         lean = lean["files"] if lean and lean["gone"] else None
@@ -144,6 +141,9 @@ def run(task, rep, tell=print):
                    "truth_failed": [sum(r["status"] != "ok" for r in line) for line in rows],
                    "truth_used": [{k: sum(r["model"][k] for r in line) for k in ("calls", "input", "cached", "output")}
                                   for line in rows] if plan["model"] else None}
+    calls = [c for item in journal.list_campaigns() for r in journal.list_artifacts(item["id"]) for c in r["content"].get("calls", [])]
+    record["proposing"] = {"calls": len(calls), "input": sum(c["input_tokens"] for c in calls),
+                           "output": sum(c["output_tokens"] for c in calls)}
     record["paid"] = paid(folder)
     RUNS.mkdir(exist_ok=True)
     target.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -205,7 +205,8 @@ def table():
         scores = [mean(truth[i].values()) for i in (0, last)]
         cost = [price(PRICES, u) / len(truth[0]) * 1000 for u in r["truth_used"]] if r["truth_used"] else None
         if r["lean"]:
-            lean.append(f"| {name} | {last} → {last - len(r['audit']['lean']['gone'])} | {longer(chain[0], chain[-1]):+d} → {longer(chain[0], r['lean']):+d} | "
+            split = len(r["audit"]["lean"]["by_model"])
+            lean.append(f"| {name} | {last} → {last - len(r['audit']['lean']['gone'])}{f'（{split} 个由模型拆）' if split else ''} | {longer(chain[0], chain[-1]):+d} → {longer(chain[0], r['lean']):+d} | "
                         f"{100 * scores[0]:.1f} / {100 * scores[1]:.1f} / {100 * mean(truth[-1].values()):.1f} | {points(gap(truth[last], truth[-1]))} | "
                         + (f"{cost[0]:.2f} / {cost[last]:.2f} / {cost[-1]:.2f}" if cost else "不问模型") + " |")
         else:
@@ -227,7 +228,7 @@ def table():
              "## 每个提交", "",
              "| 组 | 提交说明（DeepSeek 写的） | 开发题 | 复验 | 核对题 |", "|---|---|---|---|---|", *steps, "",
              f"花费按半价时段的单价算：答题 {sum(r['paid']['calls'] for r in records)} 次提问，{sum(r['paid']['yuan'] for r in records):.2f} 元；"
-             f"提想法 {sum(r['proposing']['calls'] for r in records)} 次，约 {asking:.2f} 元。", ""]
+             f"提想法和拆改动 {sum(r['proposing']['calls'] for r in records)} 次，约 {asking:.2f} 元。", ""]
     said = TASK_FILES / "CONCLUSIONS.md"
     text = "\n".join(lines) + ("\n" + said.read_text(encoding="utf-8") if said.exists() else "")
     (HERE / "AGENT_LOOPS.md").write_text(text, encoding="utf-8")

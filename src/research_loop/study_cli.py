@@ -22,6 +22,8 @@ def add_commands(commands):
     checkup = commands.add_parser("audit", help="把 Git 里已有的提交逐个复验，标出哪些真的有用")
     checkup.add_argument("plan", type=Path)
     checkup.add_argument("span", metavar="起点..终点", help="例如 main..HEAD。起点是改动之前的那个提交")
+    checkup.add_argument("--untangle", action="store_true",
+                         help="没用的提交和别的缠在一起、程序拆不开时，让模型来拆。会把代码发给 DeepSeek 或计划里写的 agent")
     for parser in (search, checkup):
         parser.add_argument("--no-isolation", action="store_true",
                             help="不隔离，直接运行模型写的代码。它能读写你的文件，只在一次性的机器上使用")
@@ -47,8 +49,8 @@ def add_commands(commands):
 def explore_lines(view):
     plan, end = view["plan"], view["conclusion"]
     lines = [plan["goal"], f"状态：{view['status']}",
-             f"{view['runs']} 次运行，{view['failed']} 次失败，用时 {view['run_seconds']} 秒；"
-             f"调用{'智能体' if plan.get('agent') else '模型'} {view['model_calls']} 次"
+             f"{view['runs']} 次运行，{view['failed']} 次失败，用时 {view['run_seconds']} 秒"
+             + (f"；调用{'智能体' if plan.get('agent') else '模型'} {view['model_calls']} 次" if view["model_calls"] else "")
              + (f"，{view['tokens']} 个 token" if view["tokens"] else "")
              + (f"；它答题花了 {view['paid']:.3g}" if view["paid"] else "")]
     before = view["cost"]
@@ -63,6 +65,8 @@ def explore_lines(view):
                      + (found if view["audit"] and found else f"{item['outcome']}{change}{'，' + found if found else proof}"))
     if end:
         lines += ["", end["text"]]
+        if view["audit"] and view["stuck"] and not view["model_calls"]:
+            lines.append("重新运行时加 --untangle，可以让模型来拆，会把代码发给它。")
         if end.get("held") and not view["audit"]:
             lines.append(f"取出改动：cd {plan['folder']}，再用 research-loop diff {view['study']} 的输出执行 git apply")
             if view["lean"]:
@@ -139,19 +143,22 @@ def handle(args, journal):
         if args.command in ("explore", "audit") or past.get("kind") == "explore":
             plan, files = (past["plan"], None) if past else exploring.load_plan(args.plan)
             agent, checking = plan.get("agent"), args.command == "audit" or past.get("audit")
-            if not checking and not agent and not Path(os.environ.get("RESEARCH_MODEL_ENV", "")).is_file():
+            asks = not checking or getattr(args, "untangle", False)
+            if asks and not agent and not Path(os.environ.get("RESEARCH_MODEL_ENV", "")).is_file():
                 raise StudyError("请把 RESEARCH_MODEL_ENV 指向填好的 .env 文件，或在计划里写 agent")
             if plan.get("model"):
                 try:
                     key_for(plan["model"])
                 except OSError as error:
                     raise StudyError(str(error)) from error
+            who = f"你指定的智能体（{' '.join(agent)[:60]}…）" if agent else "DeepSeek"
             if args.command == "audit":
                 files, commits = exploring.read_commits(plan, args.span)
-                tell(f"逐个复验 {len(commits)} 个提交。只取其中的 {'、'.join(files)}，出题和打分一律用现在的文件。你的仓库不会被改动。")
-                study = exploring.explore(journal, plan, files, isolated=not args.no_isolation, tell=tell, commits=commits)
+                tell(f"逐个复验 {len(commits)} 个提交。只取其中的 {'、'.join(files)}，出题和打分一律用现在的文件。你的仓库不会被改动。"
+                     + (f"遇到拆不开的提交，会把代码发给{who}。" if args.untangle else ""))
+                study = exploring.explore(journal, plan, files, isolated=not args.no_isolation, tell=tell, commits=commits,
+                                          untangle=args.untangle)
             elif args.command == "explore":
-                who = f"你指定的智能体（{' '.join(agent)[:60]}…）" if agent else "DeepSeek"
                 tell(f"会把 {'、'.join(files)} 的代码和运行报错发给{who}，"
                      f"最多试 {plan['ideas']} 个想法。你的文件不会被改动。")
                 study = exploring.explore(journal, plan, files, isolated=not args.no_isolation, tell=tell)
