@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 import unittest
 from argparse import Namespace
 from contextlib import redirect_stderr, redirect_stdout
@@ -258,6 +259,13 @@ class AuditTest(unittest.TestCase):
         self.assertIn("LEVEL = 0.4", files["agent.py"])
         self.assertEqual([c["title"] for c in commits], ["真的更好"])
         self.assertEqual(module.left_out(plan, "main..agent"), [])
+
+    def test_nothing_shows_up_in_git_status(self):
+        self.commit(.75, "真的更好")
+        done = subprocess.run([sys.executable, "-m", "research_loop.cli", "audit", "plan.json", "start..main"], cwd=self.root,
+                              capture_output=True, text=True)
+        self.assertEqual((done.returncode, self.git("status", "--porcelain")), (0, ""), done.stderr)
+        self.assertTrue((self.root / ".research-loop" / "records.sqlite3").exists())
 
     def test_command_line(self):
         (self.root / "tools.py").write_text("x = 1\n", encoding="utf-8")

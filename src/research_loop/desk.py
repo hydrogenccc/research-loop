@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 
 from research_loop.check import ALIASES, CheckError, _flatten, _number, _pick, _rows, check
 from research_loop.check_report import as_html
-from research_loop.journal import Journal
+from research_loop.journal import DEFAULT, Journal
 from research_loop.explore import any_decide, any_overview, list_studies
 from research_loop.study import StudyError
 
@@ -174,7 +174,7 @@ def handler(journal, port, token):
 def main():
     parser = argparse.ArgumentParser(prog="research-loop-desk", description=__doc__)
     parser.add_argument("--port", type=int, default=4180)
-    parser.add_argument("--db", type=Path, default=Path("data/research-loop.sqlite3"))
+    parser.add_argument("--db", type=Path, default=DEFAULT)
     parser.add_argument("--no-browser", action="store_true", help="不自动打开浏览器")
     args = parser.parse_args()
     server = ThreadingHTTPServer(("127.0.0.1", args.port),

@@ -11,10 +11,15 @@ from typing import Any
 from research_loop.campaign import Artifact, Stage
 
 
+DEFAULT = Path(".research-loop/records.sqlite3")
+
+
 class Journal:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        if path == DEFAULT:  # 放在用户的仓库里，但不出现在 git status 里
+            path.with_name(".gitignore").write_text("*\n", encoding="utf-8")
         with closing(self._connect()) as connection, connection:
             connection.executescript(
                 """

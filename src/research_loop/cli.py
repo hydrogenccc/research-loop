@@ -10,7 +10,7 @@ from pathlib import Path
 
 from research_loop.check import CheckError, check
 from research_loop.check_report import as_dict, as_html, as_text
-from research_loop.journal import Journal
+from research_loop.journal import DEFAULT, Journal
 from research_loop.study_cli import add_commands, handle
 
 
@@ -53,7 +53,7 @@ def run_check(args) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="research-loop")
-    parser.add_argument("--db", type=Path, default=Path("data/research-loop.sqlite3"))
+    parser.add_argument("--db", type=Path, default=DEFAULT, help="记录放在哪，默认 %(default)s")
     commands = parser.add_subparsers(dest="command", required=True)
 
     checker = commands.add_parser("check", help="检查实验记录是否支持“A 比 B 好”")
