@@ -123,22 +123,24 @@ def peeking(streams=1500, batches=20):
 
 
 def power(job, streams=400, looks=12, alpha=.05 / 7):
-    """16% 的题两版答得不一样，差额是 gain，最多答 most 道题，分 12 批看。返回 (认出来的比例, 平均答几道题)。
+    """两版差 gain，最多答 most 道题，分 12 批看。返回 (认出来的比例, 平均答几道题)。
 
     save 为假时不留最后一次检验，也不提前停，全部错误率都用在随时可看的检验上，用来对比。
+    decimal 为假时 16% 的题对错不一样；为真时 20% 的题得分不一样，一半差 1 分、一半差 0.5 分。
     """
-    gain, most, save = job
+    gain, most, save, decimal = job
+    each, sizes = (.1 + gain / 1.5, (1, .5)) if decimal else (.08 + gain / 2, (1,))
     found = asked = 0
     for s in range(streams):
-        rng, count = random.Random(f"{gain}|{most}|{s}"), Counter()
+        rng, diffs = random.Random(f"{gain}|{most}|{s}"), []
         for look in range(1, looks + 1):
             for _ in range(most // looks):
                 u = rng.random()
-                count[1 if u < .08 + gain / 2 else -1 if u < .16 else 0] += 1
-            low = bounds(count, alpha, done=look == looks)[1] if save else bounds(count, alpha / EARLY)[1]
-            if low > 0 or save and look >= 3 and hopeless(count, alpha, most):
+                diffs.append(rng.choice(sizes) if u < each else -rng.choice(sizes) if u < (.2 if decimal else .16) else 0)
+            low = bounds(diffs, alpha, done=look == looks)[1] if save else bounds(diffs, alpha / EARLY)[1]
+            if low > 0 or save and look >= 3 and hopeless(diffs, alpha, most):
                 break
-        found, asked = found + (low > 0), asked + count.total()
+        found, asked = found + (low > 0), asked + len(diffs)
     return found / streams, asked / streams
 
 
@@ -204,7 +206,8 @@ def table():
         f"{100 * sum(p[i] for p in x) / len(x):+.1f}" for i in (0, 1)) + " 个百分点" if x else "没有")([x["lean"] for x in r if x["lean"]]))
     each("复验平均每次答多少题", lambda r: f"{total(r, 'questions') / REPEATS:.0f}")
     found, gains, sizes, few = peeking(), (0, .03, .05, .08, .12), (240, 480, 960, 1920), (1, 3, 7, 15, 30)
-    cells, cases = list(product(gains, sizes, (True,))) + [(gain, 480, False) for gain in gains], list(product((60, 120, 240), (1, 7, 20)))
+    cells = list(product(gains, sizes, (True,), (False,))) + list(product(gains, (480,), (False,), (False, True))) + list(product(gains, (480,), (True,), (True,)))
+    cases = list(product((60, 120, 240), (1, 7, 20)))
     with ProcessPoolExecutor() as pool:
         seen, alarms, gaps = dict(zip(cells, pool.map(power, cells))), list(pool.map(false_alarm, few)), dict(zip(cases, pool.map(missed, cases)))
     lines += ["", "## 边加题边看结果", "",
@@ -214,18 +217,19 @@ def table():
               "", "## 多少道题能认出多大的提升", "",
               "一共 7 个比较，两版有 16% 的题答得不一样，分 12 批看，看不到希望就提前停。每格是认出来的比例，括号里是平均答了几道题：", "",
               "| 实际提升 | " + " | ".join(f"最多 {most} 道" for most in sizes) + " |", "|---" * (1 + len(sizes)) + "|"]
-    lines += [f"| {100 * gain:.0f} 个百分点 | " + " | ".join("{:.0%}（{:.0f}）".format(*seen[gain, most, True]) for most in sizes) + " |" for gain in gains]
+    lines += [f"| {100 * gain:.0f} 个百分点 | " + " | ".join("{:.0%}（{:.0f}）".format(*seen[gain, most, True, False]) for most in sizes) + " |" for gain in gains]
     lines += ["", "## 为什么要留一次到最后", "",
               f"错误率分成两份：{EARLY:.0%} 给中途查看，其余留到事先定好的题全部答完时检验一次。"
               "同样最多 480 道题，和全部用在随时可看的检验上相比（后者还没有提前停，答的题更多）：", "",
-              "| 实际提升 | 全部用在随时可看的检验上 | 留一次到最后 |", "|---|---|---|"]
-    lines += [f"| {100 * gain:.0f} 个百分点 | {seen[gain, 480, False][0]:.0%} | {seen[gain, 480, True][0]:.0%} |" for gain in gains]
+              "| 实际提升 | 全部用在随时可看的检验上 | 留一次到最后 | 得分带小数：随时可看 | 得分带小数：留一次到最后 |", "|---|---|---|---|---|"]
+    lines += [f"| {100 * gain:.0f} 个百分点 | " + " | ".join(f"{seen[gain, 480, save, decimal][0]:.0%}" for decimal in (False, True) for save in (False, True)) + " |"
+              for gain in gains]
     top, better, worse = max(gaps.values())
     lines += ["", "## 最后一次检验，逐个核算", "", "不靠随机数，把所有可能的结果加起来算：", "",
               f"- 两版一样好时，误报的概率最多是允许值的 {max(alarms):.1%}。算了 1 到 1000 道题变了、{few[0]} 到 {few[-1]} 个比较的每一种。",
               f"- 区间漏掉真实差距的概率，最多是允许值的 {top:.0%}（{100 * better:.0f}% 的题变好、{100 * worse:.0f}% 的题变坏时）。"
               f"算了 60、120、240 道题，1、7、20 个比较，变好和变坏的比例从 0 到 90%。",
-              "- 只用于每道题非对即错的打分。得分带小数时全部用随时可看的检验，会保守一些。"]
+              "- 这种算法只用于每道题非对即错的打分。得分带小数时，最后一次仍然是下注式检验，误报的上限由数学证明保证，不用核算。"]
     lines.append("")
     return "\n".join(lines)
 

@@ -31,7 +31,7 @@ from research_loop import sandbox, study, table
 from research_loop.campaign import Artifact, Stage
 from research_loop.check import _number, interval, t_quantile
 from research_loop.evidence import bounds, hopeless
-from research_loop.gate import Answers, Gate, key_for, price
+from research_loop.gate import Answers, Gate, key_for, money, price
 from research_loop.record import recorder
 from research_loop.study import WAITING, StudyError, schedule
 
@@ -41,7 +41,7 @@ TEST_START = 90_000_000
 HEADROOM = 0.7  # 探索时新代码只能用时限的七成，免得留下的改动到复验时才超时，连累其他改动
 HOPE = 0.5  # 复验时的乐观程度，见 _hopeless
 KEPT, DROPPED = "先留下", "没有更好"
-BROKEN, REPEATED, NO_ANSWER = "运行失败", "和试过的一样", "没有给出可用的改动"
+BROKEN, COSTLY, REPEATED, NO_ANSWER = "运行失败", "太费钱", "和试过的一样", "没有给出可用的改动"
 BETTER, WORSE, UNSURE = "真有用", "变差了", "看不出"  # 按题复验后的三种说法
 DEFAULTS = {"lower_is_better": False, "context": "", "readable": [], "agent": [], "prove_each": True, "ideas": 12,
             "screen_seeds": 3, "first_seeds": 8, "max_seeds": 32, "test_seeds": 12, "timeout": 120, "workers": 4,
@@ -172,6 +172,11 @@ def _fill(command, **values):
     return out
 
 
+def _answers(journal, study_id, most=math.inf):
+    """问过的话和花的钱，存在记录旁边。"""
+    return Answers(journal.path.with_name(journal.path.stem + "-answers.sqlite3"), study_id, most)
+
+
 @contextmanager
 def _window(plan, split, seed, isolated, answers):
     """计划里写了模型时，给智能体的代码开一个只能问模型的窗口。"""
@@ -274,7 +279,7 @@ def _prompt(plan, files, history, broken, in_folder=False):
     model = plan.get("model")
     keep = "函数名和参数" if plan.get("questions") else "命令行参数和输出格式"
     limits = (f"只能问 {model['name']} 这一个模型，每次运行最多问 {model['calls']} 次。" if model else "只用一个线程。")
-    draft = "" if not broken else (f"上一稿“{broken['idea']}”运行失败：{broken['error']}\n" + (
+    draft = "" if not broken else (f"上一稿“{broken['idea']}”不能用：{broken['error']}\n" + (
         "文件夹里已经是上一稿的代码。" if in_folder else f"上一稿代码：{json.dumps(broken['files'], ensure_ascii=False)}\n"))
     if plan.get("remove"):
         return (
@@ -287,6 +292,8 @@ def _prompt(plan, files, history, broken, in_folder=False):
         "每次只做一个改动，说清为什么可能有效。代码在隔离环境里运行，不能联网，只能用已有的库，"
         f"单次不能超过 {plan['timeout'] * HEADROOM:g} 秒，{limits}必须保留现有的{keep}。\n"
         f"{answer}试过的想法和结果：{json.dumps(history, ensure_ascii=False)}\n")
+    if plan.get("afford"):
+        prompt += f"问模型的花费：现在每千题约 {money(plan['afford']['now'])}，改完后不能超过 {money(plan['afford']['most'])}，不然剩下的钱不够检验它。\n"
     if plan.get("notes"):
         prompt += f"现在的代码在开发题上的情况：\n{plan['notes']}\n"
     return prompt + (f"{draft}请修好它，不要换想法。" if broken else "请提出一个没试过的新改动。")
@@ -394,15 +401,15 @@ class Lab:
     def __init__(self, plan, journal, study_id, records, isolated=True, tell=lambda text: None):
         self.plan, self.isolated, self.tell = plan, isolated, tell
         # 问过模型的话存在记录旁边，中断后接着跑，已经付过钱的不再问。
-        self.answers = Answers(journal.path.with_name(journal.path.stem + "-answers.sqlite3")) if plan.get("model") else None
+        self.answers = _answers(journal, study_id, plan["model"].get("budget", math.inf)) if plan.get("model") else None
         self.save = recorder(journal, study_id, records[-1]["id"])
         self.original = code_id(records[0]["content"]["files"]) if "files" in records[0]["content"] else None
         self.unit = "提交" if records[0]["content"].get("commits") else "改动"
-        self.done, self.kept, self.paid = {}, {}, 0
+        self.done, self.kept = {}, {}
         for r in records:
             c = r["content"]
             if r["stage"] == Stage.EXECUTION:
-                self._count((c["code"], c["split"], c["seed"]), c["row"])
+                self.done[c["code"], c["split"], c["seed"]] = c["row"]
             elif "key" in c:
                 self.kept[c["key"]] = c
 
@@ -414,19 +421,12 @@ class Lab:
             self.kept[key] = content
         return self.kept[key]
 
-    def _count(self, key, row):
-        self.done[key] = row
-        self.paid += (row.get("model") or {}).get("paid", 0)
-
     def _store(self, key, row):
         if key not in self.done:
-            self._count(key, row)
+            self.done[key] = row
             self.save(Stage.EXECUTION, code=key[0], split=key[1], seed=key[2], row=row)
 
     def _run(self, key, files):
-        most = (self.plan.get("model") or {}).get("budget", math.inf)
-        if self.paid >= most:
-            raise OSError(f"问模型已经花了 {self.paid:.3g}，到了上限 {most:g}。想继续就在 resume 后面用 --budget 写一个更高的上限")
         extra = (self.answers,) if self.answers else ()
         return run_once(self._limits(key), files, *key[1:], self.isolated, *extra)
 
@@ -539,7 +539,11 @@ def _search(lab, original, propose):
 
     chain, tried, history = [original], {code_id(original)}, []
     for index in range(plan["ideas"]):
-        verdict, idea, used = _try(lab, propose, index, chain[-1], tried, history)
+        afford = _afford(lab, chain, index) if plan["by_item"] and "budget" in plan["model"] else None
+        if afford and afford["most"] < afford["now"]:
+            lab.tell("剩下的钱要留给复验，不再找新的改动")
+            break
+        verdict, idea, used = _try(lab, propose, index, chain[-1], tried, history, afford)
         history.append({"想法": idea["idea"], "结果": verdict["outcome"],
                         **({"平均变化": round(verdict["screen"], 5)} if verdict["screen"] is not None else {}),
                         **({"错误": verdict["error"][-200:]} if verdict["error"] else {})})
@@ -637,9 +641,35 @@ def _shown(plan, value):
     return -value if plan["lower_is_better"] else value
 
 
-def _try(lab, propose, index, best, tried, history):
-    """处理一个想法，返回 (判定, 提案, 完整代码)。跑不起来时让模型修一次。"""
-    plan, broken = lab.plan, None
+def _price(lab, files):
+    """这版代码在开发题上，每千题问模型花多少钱。"""
+    row = lab.done[code_id(files), "dev", 0]
+    return 1000 * price(lab.plan["model"]["prices"], row["model"]) / len(row["items"])
+
+
+def _afford(lab, chain, index):
+    """每千题现在花多少、改完后最多花多少。再贵，剩下的钱就不够试完想法、再把留下的每一版复验完。
+
+    AI 会用烧钱的办法涨分，比如把几百条示例全塞进提示词。不先算好，就会跑到一半没钱，什么结论也没有。
+    """
+    plan = lab.plan
+
+    def make():
+        dev = len(lab.done[code_id(chain[0]), "dev", 0]["items"])
+        proof, lean = plan["shares"][1:] if "shares" in plan else (dev * plan["test_seeds"], dev * plan["lean_seeds"])
+        prices = [_price(lab, files) for files in chain]
+        have = 1000 * (plan["model"]["budget"] - lab.answers.spent) - sum(prices) * proof - prices[0] * lean
+        return {"kind": "afford", "now": prices[-1], "most": have / ((plan["ideas"] - index) * dev + proof + 2 * lean)}
+    found = lab.kept.get(f"afford-{index}") or make()
+    if found["most"] < found["now"] and len(chain) == 1:
+        raise OSError(f"上限 {money(plan['model']['budget'])} 不够：现在的代码每千题约花 {money(found['now'])}，剩下的钱连一个改动都复验不完。"
+                      "请在 resume 后面用 --budget 写一个更高的上限，或者减少题目")
+    return lab.once(Stage.ANALYSIS, f"afford-{index}", lambda: found)  # 记下来，续跑时才会做同样的决定
+
+
+def _try(lab, propose, index, best, tried, history, afford=None):
+    """处理一个想法，返回 (判定, 提案, 完整代码)。跑不起来或者太费钱时，让模型改一次。"""
+    plan, broken, failed = lab.plan | ({"afford": afford} if afford else {}), None, BROKEN
     for attempt in (1, 2):
         def ask():
             calls, started, error = [], time.monotonic(), None
@@ -667,17 +697,18 @@ def _try(lab, propose, index, best, tried, history):
         if idea["error"]:
             return end(NO_ANSWER, error=idea["error"])
         if code_id(files) in tried:
-            return end(BROKEN, error=broken["error"]) if broken else end(REPEATED)
+            return end(failed, error=broken["error"]) if broken else end(REPEATED)
         tried.add(code_id(files))
         (new, old), rows = lab.values((files, best), "dev", range(plan["screen_seeds"]))
-        error = next((r["error"] for r in rows[0] if r["status"] != "ok"), None)
+        error, failed, change = next((r["error"] for r in rows[0] if r["status"] != "ok"), None), BROKEN, None
         if error is None:
-            break
+            change = mean(new) - mean(old)
+            if change <= 0 or not afford or (cost := _price(lab, files)) <= afford["most"]:
+                return end(KEPT if change > 0 else DROPPED, change)
+            error, failed = f"太费钱，每千题约花 {money(cost)}，上限是 {money(afford['most'])}。请换省钱的做法，比如缩短提示词、少问几次", COSTLY
         if attempt == 2:
-            return end(BROKEN, error=error)
+            return end(failed, change, error)
         broken = {"idea": idea["idea"], "files": idea["files"], "error": error}
-    change = mean(new) - mean(old)
-    return end(KEPT if change > 0 else DROPPED, change)
 
 
 def _confirm(lab, chain):
@@ -720,6 +751,8 @@ def _watch(lab, versions, pairs, batches, full=()):
             break
         _, rows = lab.values([versions[v] for v in need], "test", [batch])
         row = {version: line[0] for version, line in zip(need, rows)}
+        if count == 1:
+            _warn_if_short(lab, row.values(), most - 1)
         for name, (old, new) in pairs.items():
             one = found[name]
             if old not in row or new not in row or one["error"]:
@@ -745,6 +778,16 @@ def _watch(lab, versions, pairs, batches, full=()):
             if one["verdict"] in (None, UNSURE):
                 one["verdict"] = verdict
     return {name: {"kind": "proof", "proven": one["verdict"] == BETTER} | one for name, one in found.items()}
+
+
+def _warn_if_short(lab, rows, left):
+    """第一批答完，就能估出其余的还要花多少。不够就提前说，免得做到一半才停。"""
+    model = lab.plan.get("model") or {}
+    if "budget" in model:
+        need = left * sum(price(model["prices"], row["model"]) for row in rows if row.get("model"))
+        have = model["budget"] - lab.answers.spent
+        if need > have:
+            lab.tell(f"注意：题全部答完最多还要花约 {money(need)}，上限只剩 {money(have)}，可能做到一半就停。停下后可以用 resume --budget 提高上限接着跑")
 
 
 def _prove(lab, chain):
@@ -850,7 +893,7 @@ def _lean(lab, chain, propose):
     if "proof-lean" not in lab.kept or "proof-lean-all" not in lab.kept:
         first = plan["test_seeds"]
         found = _watch(lab, [chain[0], chain[-1], made["files"]], {"lean": (0, 2), "lean-all": (1, 2)},
-                       range(first, first + plan["lean_seeds"]), full=("lean-all",))
+                       range(first, first + plan["lean_seeds"]), full=("lean", "lean-all"))
         for name, one in found.items():
             lab.once(Stage.ANALYSIS, f"proof-{name}", lambda: one)
     lab.tell(f"精简版去掉了第 {'、'.join(map(str, made['gone']))} 个{lab.unit}，和原来的比：{lab.kept['proof-lean']['verdict']}")
@@ -1026,7 +1069,7 @@ def overview(journal, study_id):
             "whole": proofs.get("all"),
             "runs": len(runs), "failed": sum(r["row"]["status"] != "ok" for r in runs),
             "run_seconds": round(sum(r["row"]["seconds"] for r in runs), 1), "model_calls": len(calls),
-            "paid": round(sum((r["row"].get("model") or {}).get("paid", 0) for r in runs), 4),
+            "paid": round(_answers(journal, study_id).spent, 4) if plan.get("model") else 0,
             "tokens": sum(c["input_tokens"] + c["output_tokens"] for c in calls)}
 
 

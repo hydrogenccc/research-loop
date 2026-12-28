@@ -8,7 +8,7 @@ from pathlib import Path
 
 from research_loop import explore as exploring
 from research_loop.explore import any_decide, any_overview, list_studies
-from research_loop.gate import key_for
+from research_loop.gate import key_for, money
 from research_loop.study import StudyError, deepseek_write, load_plan, run, schedule
 from research_loop.table import about
 
@@ -53,7 +53,7 @@ def explore_lines(view):
              f"{view['runs']} 次运行，{view['failed']} 次失败，用时 {view['run_seconds']} 秒"
              + (f"；调用{'智能体' if plan.get('agent') else '模型'} {view['model_calls']} 次" if view["model_calls"] else "")
              + (f"，{view['tokens']} 个 token" if view["tokens"] else "")
-             + (f"；它答题花了 {view['paid']:.3g}" if view["paid"] else "")]
+             + (f"；它答题花了 {money(view['paid'])}" if view["paid"] else "")]
     before = view["cost"]
     for item in view["ideas"]:
         gap = item.get("screen")

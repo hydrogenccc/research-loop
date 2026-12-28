@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import secrets
 import socket
@@ -55,14 +56,36 @@ def price(prices, used):
             + used["output"] * prices["output"]) / 1e6
 
 
-class Answers:
-    """问过的提问和回答。中断后接着跑，已经付过钱的不再问。"""
+def money(amount):
+    return f"{amount:.3g}" if amount < 1000 else f"{amount:.0f}"
 
-    def __init__(self, path=":memory:"):
-        self.lock, self.asking = threading.Lock(), {}
+
+class Answers:
+    """问过的提问和回答，还有花了多少钱。中断后接着跑，已经付过钱的不再问。
+
+    study 是哪次实验在花钱，most 是它最多能花多少。同时在跑的几次运行共用一本账。
+    """
+
+    def __init__(self, path=":memory:", study="", most=math.inf):
+        self.lock, self.asking, self.study, self.most = threading.Lock(), {}, study, most
         self.db = sqlite3.connect(path, check_same_thread=False)
         with self.lock, self.db:
             self.db.execute("CREATE TABLE IF NOT EXISTS answers (id TEXT PRIMARY KEY, reply TEXT NOT NULL)")
+            self.db.execute("CREATE TABLE IF NOT EXISTS spent (study TEXT NOT NULL, money REAL NOT NULL)")
+
+    @property
+    def spent(self):
+        with self.lock:
+            return self.db.execute("SELECT TOTAL(money) FROM spent WHERE study = ?", (self.study,)).fetchone()[0]
+
+    def pay(self, money):
+        with self.lock, self.db:
+            self.db.execute("INSERT INTO spent VALUES (?, ?)", (self.study, money))
+
+    def check(self):
+        """每次提问前都看一眼。到了上限就不再问，最多多花已经问出去、还没回来的那几次。"""
+        if self.most < math.inf and (spent := self.spent) >= self.most:
+            raise OSError(f"问模型已经花了 {money(spent)}，到了上限 {money(self.most)}。想继续就在 resume 后面用 --budget 写一个更高的上限")
 
     def get(self, name, ask):
         """返回 (回答, 是不是这次新问的)。几处同时要同一个回答时，只有一处真的去问。"""
@@ -184,15 +207,18 @@ class Gate:
         one = {"input": usage.get("prompt_tokens", 0), "output": usage.get("completion_tokens", 0),
                "cached": usage.get("prompt_cache_hit_tokens")
                or (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0}
+        paid = price(self.model["prices"], one) if new and self.model.get("prices") else 0
+        if paid:
+            self.answers.pay(paid)
         with self.lock:
             self.used["reused"] += not new
-            if new and self.model.get("prices"):
-                self.used["paid"] += price(self.model["prices"], one)
+            self.used["paid"] += paid
             for kind, count in one.items():
                 self.used[kind] += count
         return 200, reply
 
     def _ask(self, text):
+        self.answers.check()
         request = Request(self.model.get("url", DEEPSEEK).rstrip("/") + "/chat/completions", text.encode(),
                           {"Authorization": "Bearer " + self.key, "Content-Type": "application/json"})
         for wait in (*WAITS, None):

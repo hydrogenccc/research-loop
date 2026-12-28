@@ -180,7 +180,7 @@ function exploration(v) {
     h("h2", {}, v.audit ? `${v.ideas.length} 个提交` : `试过的 ${v.ideas.length} 个想法`),
     v.ideas.map(i => h("details", {"data-key": i.index}, h("summary", {}, `${i.index + 1}. `, i.commit && h("code", {}, i.commit), ` ${i.idea} `, !v.audit && h("span", {class: "small " + (i.outcome === "先留下" ? "ok" : "muted")}, i.outcome), " ",
       h("span", {class: "small"}, proof(i))),
-      h("p", {class: "small muted"}, i.screen != null && `${p.screen_seeds} ${p.by_item ? "批开发题" : "个种子"}初看${change(i)}。`, i.repaired && "第一稿跑不起来，模型修过一次。"),
+      h("p", {class: "small muted"}, i.screen != null && `${p.screen_seeds} ${p.by_item ? "批开发题" : "个种子"}初看${change(i)}。`, i.repaired && "第一稿跑不起来或者太费钱，模型改过一次。"),
       found(i), (i.error || i.proof?.error) && h("pre", {}, i.error || i.proof.error), i.diff && diffView(i.diff))),
     whole && h("div", {}, h("h2", {}, "换新种子复验：最后的代码比原来的好多少"), looksChart(whole)),
     v.diff && !v.audit && h("details", {}, h("summary", {}, "合并后的全部改动"), end?.held && h("p", {class: "small muted"}, "采用后，在计划所在的文件夹里把它交给 git apply："),

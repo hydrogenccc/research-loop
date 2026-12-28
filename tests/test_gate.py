@@ -10,7 +10,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from research_loop import gate, sandbox
-from research_loop.explore import explore, load_plan, overview, run_once
+from research_loop.explore import COSTLY, KEPT, explore, load_plan, overview, run_once
 from research_loop.gate import Answers, Gate
 from research_loop.journal import Journal
 from research_loop.study import StudyError
@@ -23,6 +23,8 @@ if sys.argv[1] == "prepare":
 else:
     print(json.dumps({"score": 1, "items": {"0": 1}, "notes": Path(sys.argv[3], "said.json").read_text()}))
 """
+MORE_IS_BETTER = TASK.replace('print(json.dumps({"score": 1, "items": {"0": 1},', '''n = len(json.loads(Path(sys.argv[3], "said.json").read_text())[0])
+    print(json.dumps({"score": n / 9, "items": {"0": n / 9},''')
 AGENT = """
 import json, os, socket, sys
 from urllib.request import Request, urlopen
@@ -72,12 +74,15 @@ class GateTest(unittest.TestCase):
         self.model = {"name": "small", "calls": 5, "key": "FAKE_KEY", "url": f"http://127.0.0.1:{self.upstream.server_port}",
                       "options": {"max_tokens": 9}}
 
-    def plan(self, *questions, more={}):
+    def agent(self, *questions):
+        return f"QUESTIONS, PORT = {list(questions)!r}, {self.upstream.server_port}" + AGENT
+
+    def plan(self, *questions, more={}, task=TASK):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
-        (root / "task.py").write_text(TASK, encoding="utf-8")
-        (root / "agent.py").write_text(f"QUESTIONS, PORT = {list(questions)!r}, {self.upstream.server_port}" + AGENT, encoding="utf-8")
+        (root / "task.py").write_text(task, encoding="utf-8")
+        (root / "agent.py").write_text(self.agent(*questions), encoding="utf-8")
         (root / "plan.json").write_text(json.dumps({
             "goal": "g", "metric": "score", "editable": ["agent.py"], "model": self.model, "timeout": 30,
             "prepare": ["{python}", "task.py", "prepare", "{input}", "{answer}", "{seed}", "{split}"],
@@ -128,14 +133,61 @@ class GateTest(unittest.TestCase):
         commits = [{"id": "abc1234", "title": "少问一句", "files": changed}]
         with TemporaryDirectory() as directory:
             journal = Journal(Path(directory) / "db.sqlite3")
-            with self.assertRaisesRegex(OSError, "已经花了 4，到了上限 3"):
+            with self.assertRaisesRegex(OSError, "已经花了 3，到了上限 3"):  # 停在一次运行的中间
                 explore(journal, plan, files, isolated=False, commits=commits)
             study = journal.list_campaigns()[0]["id"]
-            self.assertEqual((overview(journal, study)["paid"], len(self.upstream.asked)), (4, 4))
+            self.assertEqual((overview(journal, study)["paid"], len(self.upstream.asked)), (3, 3))
             explore(journal, study_id=study, budget=9)
             view = overview(journal, study)
         self.assertEqual((view["paid"], len(self.upstream.asked), view["runs"]), (6, 6, 6))
         self.assertEqual([view["cost"]["price"], view["ideas"][0]["cost"]["price"]], [2000, 1000])
+
+    def test_runs_going_at_the_same_time_share_one_budget(self):
+        self.model |= {"prices": {"input": 100_000, "cached": 0, "output": 200_000}, "calls": 50}
+        answers, results = Answers(study="甲", most=10), []
+
+        def run(name):
+            with Gate(self.model, "real-key", answers, name) as window:
+                for i in range(20):  # 一个接一个地问，所以每个窗口最多有一次还没回来
+                    results.append(window.answer({"messages": [{"role": "user", "content": str(i)}]})[0])
+        threads = [threading.Thread(target=run, args=(str(n),)) for n in range(4)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertTrue(10 <= answers.spent <= 13, answers.spent)
+        self.assertEqual((results.count(200), len(self.upstream.asked), len(results)), (answers.spent, answers.spent, 80))
+        self.assertEqual(Answers(study="乙").spent, 0)
+
+    def test_changes_too_dear_to_verify_are_sent_back(self):
+        """问得越多分越高：不看花费的话，第一个想法就会把钱花光，复验做不完。每次提问 1 元。"""
+        self.model |= {"prices": {"input": 100_000, "cached": 0, "output": 200_000}, "calls": 9, "budget": 40}
+        plan, files = self.plan("0", task=MORE_IS_BETTER, more={
+            "by_item": True, "ideas": 2, "screen_seeds": 1, "test_seeds": 3, "lean_seeds": 1, "workers": 1})
+        told, sizes = [], iter((8, 2, 7, 6))  # 每次提的改动要问几句
+
+        def propose(plan, files, history, broken, on_call):
+            told.append((plan["afford"]["now"], round(plan["afford"]["most"]), broken and broken["error"]))
+            return {"idea": "多问几句", "files": {"agent.py": self.agent(*map(str, range(next(sizes))))}}
+        with TemporaryDirectory() as directory:
+            journal = Journal(Path(directory) / "db.sqlite3")
+            with self.assertRaisesRegex(OSError, "上限 6 不够：.+连一个改动都复验不完"):
+                explore(journal, plan | {"model": plan["model"] | {"budget": 6}}, files, propose=propose, isolated=False)
+            self.assertEqual(told, [])
+            study = explore(journal, study_id=journal.list_campaigns()[0]["id"], propose=propose, budget=40)
+            view = overview(journal, study)
+        self.assertEqual([(i["outcome"], i["repaired"]) for i in view["ideas"]], [(KEPT, True), (COSTLY, True)])
+        self.assertEqual([t[:2] for t in told], [(1000, 5000), (1000, 5000), (2000, 3667), (2000, 3667)])
+        self.assertIn("每千题约花 8000，上限是 5000", told[1][2])
+        self.assertLessEqual(view["paid"], 40)
+        self.assertEqual(view["whole"]["looks"][-1]["items"], 3)  # 钱够，复验做完了
+
+    def test_audit_says_early_when_the_budget_will_not_last(self):
+        self.model |= {"prices": {"input": 100_000, "cached": 0, "output": 200_000}, "budget": 5}
+        plan, files = self.plan("甲", more={"by_item": True, "test_seeds": 9, "workers": 1})
+        commits, said = [{"id": "abc1234", "title": "换个问法", "files": {"agent.py": self.agent("乙")}}], []
+        with TemporaryDirectory() as directory, self.assertRaisesRegex(OSError, "到了上限 5"):
+            explore(Journal(Path(directory) / "db.sqlite3"), plan, files, isolated=False, commits=commits, tell=said.append)
+        self.assertEqual([line for line in said if line.startswith("注意")], [
+            "注意：题全部答完最多还要花约 16，上限只剩 3，可能做到一半就停。停下后可以用 resume --budget 提高上限接着跑"])
 
     def test_window_rules(self):
         def post(window, body, token=None, path="/chat/completions"):

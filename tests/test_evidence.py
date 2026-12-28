@@ -45,22 +45,32 @@ class EvidenceTest(unittest.TestCase):
         self.assertLess(bounds(diffs, .05 / 5)[1], 0)
         self.assertGreater(bounds(diffs, .05 / 5, done=True)[1], 0)
 
-    def test_scores_with_decimals_skip_the_last_look(self):
-        """多数题涨一点点，还没碰到彻底失败的题：不能因为“每题都涨了”就说真有用。"""
-        lucky = [.02] * 107
-        self.assertLess(bounds(lucky, .05, done=True)[1], 0)
-        self.assertEqual(bounds(lucky, .05, done=True), bounds(lucky, .05))
-        _, low, high = bounds([0.5, 0.25, 0, -0.25] * 100, 0.05)
+    def test_scores_with_decimals_are_not_fooled_by_failures_not_seen_yet(self):
+        """98% 的题各涨 2 个百分点、2% 的题彻底失败，平均没有变化。碰巧一道失败的都没碰到时，不能说真有用。"""
+        self.assertLess(bounds([.02] * 107, .05, done=True)[1], 0)
+        rng, wrong = random.Random(3), 0
+        for _ in range(400):
+            diffs = [-1 if rng.random() < .02 else .02 / .98 for _ in range(107)]
+            wrong += bounds(diffs, .05, done=True)[1] > 0
+        self.assertLessEqual(wrong / 400, .025)  # 普通检验在这里会误报 11.5%
+
+    def test_scores_with_decimals_also_gain_from_the_last_look(self):
+        rng = random.Random(2)
+        diffs = [rng.choices((1, .5, 0, -.5, -1), (.07, .07, .8, .03, .03))[0] for _ in range(480)]  # 提升约 6 个百分点
+        self.assertLess(bounds(diffs, .05 / 5)[1], 0)
+        center, low, high = bounds(diffs, .05 / 5, done=True)
+        self.assertTrue(0 < low < center < high)
+        _, low, high = bounds([0.5, 0.25, 0, -0.25] * 100, 0.05, done=True)
         self.assertTrue(low < 0.125 < high)
 
     def test_finds_real_differences_in_both_directions(self):
-        better = [1] * 60 + [-1] * 20 + [0] * 220
-        for done in (False, True):
-            center, low, high = bounds(better, 0.05, done)
-            self.assertAlmostEqual(center, 40 / 300)
-            self.assertTrue(0 < low < center < high)
-            for a, b in zip(bounds([-d for d in better], 0.05, done), (-center, -high, -low)):
-                self.assertAlmostEqual(a, b)
+        better = [1] * 70 + [-1] * 20 + [0] * 210
+        for diffs in (better, [d * .9 for d in better]):  # 非对即错，带小数
+            for done in (False, True):
+                center, low, high = bounds(diffs, 0.05, done)
+                self.assertTrue(0 < low < center < high)
+                for a, b in zip(bounds([-d for d in diffs], 0.05, done), (-center, -high, -low)):
+                    self.assertAlmostEqual(a, b)
 
     def test_no_evidence_no_conclusion(self):
         self.assertEqual(bounds([], 0.05), (0.0, -1.0, 1.0))
@@ -81,6 +91,7 @@ class EvidenceTest(unittest.TestCase):
         self.assertTrue(hopeless([1] * 20 + [-1] * 20 + [0] * 200, 0.01, 480))
         self.assertTrue(hopeless(Counter({1: 20, -1: 20, 0: 200}), 0.01, 480))  # 直接给计数也一样
         self.assertFalse(hopeless([1] * 24 + [-1] * 14 + [0] * 202, 0.01, 480))
+        self.assertTrue(hopeless([.5] * 20 + [-.5] * 20 + [0] * 200, 0.01, 480))
         self.assertFalse(hopeless([1] * 14 + [-1] * 24 + [0] * 202, 0.01, 480))  # 快要证实变差了，也值得做完
 
 
