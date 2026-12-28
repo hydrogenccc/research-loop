@@ -223,33 +223,52 @@ def read(task, rep):
 
 
 def table():
-    groups, records = zip(*(read(task, rep) for task, rep in GROUPS))
-    steps = [(g["name"], s) for g in groups for s in g["steps"]]
-    said = {v: [s for _, s in steps if s["verdict"] == v] for v in (BETTER, WORSE, UNSURE, BROKEN)}
-    wrong = [s for s in said[BETTER] if s["real"][0] <= 0] + [s for s in said[WORSE] if s["real"][0] >= 0]
-    missed = [s for s in said[UNSURE] if s["real"][1] > 0]
+    done, stopped, records = [], [], []
+    for batch, some in (("第一批", FIRST), ("第二批", SECOND)):
+        for task, rep in some:
+            record = json.loads((RUNS / f"{task}-{rep}.json").read_text(encoding="utf-8"))
+            records.append(record)
+            if "stopped" in record:
+                stopped.append((batch, f"{TASKS[task]['title']} {rep}", record))
+            else:
+                done.append((batch, read(task, rep)[0], record))
+    steps = [(batch, g["name"], s) for batch, g, _ in done for s in g["steps"]]
 
-    def total(found, name):
-        return 100 * sum(s["real"][0] if name == "real" else s["dev"] for s in found)
+    def wrong(s):
+        return s["verdict"] == BETTER and s["real"][0] <= 0 or s["verdict"] == WORSE and s["real"][0] >= 0
+
+    def row(label, some):
+        return (f"| {label} | {len(some)} | {100 * sum(s['dev'] for s in some):+.1f} | {100 * sum(s['real'][0] for s in some):+.1f} | "
+                f"{sum(s['real'][1] > 0 for s in some)} | {sum(map(wrong, some))} |")
     lines = ["# 真实对照：AI 改出来的提交，有几个真有用", "",
-             "由 `evaluation/agent_loops.py` 生成。做法和判据在开跑前[登记](AGENT_LOOPS_PLAN.md)，"
-             f"{len(groups)} 组全部公布，每组的提交、每一版代码和逐题得分在 `agent_runs/`。", "",
+             "由 `evaluation/agent_loops.py` 生成。两批的做法和判据都在开跑前[登记](AGENT_LOOPS_PLAN.md)，"
+             f"{len(done) + len(stopped)} 组全部公布，每组的提交、每一版代码和逐题得分在 `agent_runs/`。", "",
              f"DeepSeek 每组提 {IDEAS} 个想法，开发题上涨了就提交。之后用没见过的题逐个复验，再用另一批没用过的题核对标得对不对。"
              "成绩和差距的单位都是百分点。", "",
-             "| 组 | 留下的提交 | 开发题上看起来涨了 | 核对题上实际涨了（95% 区间） | 真有用 / 变差了 / 看不出 / 运行失败 | 标错 |",
-             "|---|---|---|---|---|---|"]
-    for g in groups:
-        found = [s["verdict"] for s in g["steps"]]
-        lines.append(f"| {g['name']} | {len(found)} | {100 * (g['dev'][-1] - g['dev'][0]):+.1f} | {points(g['whole'])} | "
-                     + " / ".join(str(found.count(v)) for v in said) + f" | {sum(s in wrong for s in g['steps'])} |")
-    lines += ["", "按标签合计，看开发题上的涨幅有多少是真的：", "",
-              "| 标签 | 提交数 | 开发题上合计涨了 | 核对题上合计涨了 |", "|---|---|---|---|"]
-    lines += [f"| {v} | {len(found)} | {total(found, 'dev'):+.1f} | {total(found, 'real'):+.1f} |" for v, found in said.items() if found]
-    lines += ["", f"标错 {len(wrong)} 个。“看不出”的 {len(said[UNSURE])} 个里，有 {len(missed)} 个在核对题上其实有改进（95% 区间整个大于 0）。", "",
-              "## 只留真有用的提交", "",
+             "## 标签靠得住吗", "",
+             "| 标签 | 提交数 | 开发题上合计涨了 | 核对题上合计涨了 | 核对题证实有改进 | 标错 |", "|---|---|---|---|---|---|"]
+    for verdict in (BETTER, WORSE, UNSURE, BROKEN):
+        if any(s["verdict"] == verdict for _, _, s in steps):
+            lines.append(row(f"**{verdict}**", [s for _, _, s in steps if s["verdict"] == verdict]))
+            lines += [row(f"其中{batch}", [s for b, _, s in steps if s["verdict"] == verdict and b == batch]) for batch in ("第一批", "第二批")]
+    twice = [(s, old) for batch, g, r in done if batch == "第二批" for s, old in zip(g["steps"], r["audit"]["without_last_look"], strict=True)]
+    lines += ["", "“核对题证实有改进”指核对题上普通的 95% 区间整个大于 0。标成“真有用”但核对题上没涨，或者标成“变差了”但核对题上没跌，算标错。", "",
+              f"第二批换了更灵敏的检验。同样的答题记录，按第一批的检验标，真有用是 {sum(old == BETTER for _, old in twice)} 个，"
+              f"按新的是 {sum(s['verdict'] == BETTER for s, _ in twice)} 个；核对题证实有改进的一共 {sum(s['real'][1] > 0 for s, _ in twice)} 个。", "",
+              "## 每一组", "",
+              "| 组 | 留下的提交 | 开发题上看起来涨了 | 核对题上实际涨了（95% 区间） | 真有用 / 变差了 / 看不出 / 运行失败 |", "|---|---|---|---|---|"]
+    for batch in ("第一批", "第二批"):
+        for b, g, _ in done:
+            if b == batch:
+                found = [s["verdict"] for s in g["steps"]]
+                lines.append(f"| {batch}：{g['name']} | {len(found)} | {100 * (g['dev'][-1] - g['dev'][0]):+.1f} | {points(g['whole'])} | "
+                             + " / ".join(str(found.count(v)) for v in (BETTER, WORSE, UNSURE, BROKEN)) + " |")
+        lines += [f"| {batch}：{name} | {len(r['chain']) - 1} | {100 * (r['dev'][-1] - r['dev'][0]):+.1f} | 没有结果 | {r['stopped']} |"
+                  for b, name, r in stopped if b == batch]
+    lines += ["", "## 只留真有用的提交", "",
               "| 组 | 提交数：全部 → 精简 | 多写的代码行：全部 → 精简 | 核对题成绩：原来 / 全部 / 精简 | 精简减全部（95% 区间） | 每千题费用（元）：原来 / 全部 / 精简 |",
               "|---|---|---|---|---|---|"]
-    for g in groups:
+    for _, g, _ in done:
         lean, count, before, after = g["lean"], len(g["steps"]), 100 * g["real"][0], 100 * g["real"][-1]
         if not lean:
             lines.append(f"| {g['name']} | {count}，都要留下 | {g['lines']:+d} | {before:.1f} / {after:.1f} | | "
@@ -261,7 +280,7 @@ def table():
                      + (" / ".join(f"{c:.2f}" for c in (*g["cost"], lean["cost"])) if g["cost"] else "不问模型") + " |")
     lines += ["", "## 每个提交", "", "| 组 | 改了什么（DeepSeek 写的） | 开发题 | 复验 | 核对题 |", "|---|---|---|---|---|"]
     lines += [f"| {name} | {s['title']} | {100 * s['dev']:+.1f} | {s['verdict']}{'：' + points(s['seen']) if s['seen'] else ''} | {points(s['real'])} |"
-              for name, s in steps]
+              for _, name, s in steps]
     asked, spent = sum(r["paid"]["calls"] for r in records), sum(r["paid"]["yuan"] for r in records)
     proposed = {k: sum(r["proposing"][k] for r in records) for k in ("calls", "input", "output")}
     lines += ["", f"花费按半价时段的单价算：答题 {asked} 次提问，{spent:.2f} 元；"
@@ -270,9 +289,9 @@ def table():
     text = "\n".join(lines) + ("\n" + notes.read_text(encoding="utf-8") if notes.exists() else "")
     (HERE / "AGENT_LOOPS.md").write_text(text, encoding="utf-8")
     print(text)
-    # 介绍页里可以点开看的就是这份数据
-    page, data = HERE.parent / "docs" / "index.html", json.dumps(groups, ensure_ascii=False, separators=(",", ":"),
-                                                                 default=str).replace("</", "<\\/")
+    # 介绍页里可以点开看的就是这份数据。先放公开示例用的检索 1 和要问模型的几组，其余的检索排在后面
+    shown = [g for _, g, r in sorted(done, key=lambda one: one[2]["task"] == "search" and one[2]["rep"] > 1)]
+    page, data = HERE.parent / "docs" / "index.html", json.dumps(shown, ensure_ascii=False, separators=(",", ":"), default=str).replace("</", "<\\/")
     html = page.read_text(encoding="utf-8")
     start = html.index(">", html.index('<script type="application/json"')) + 1
     page.write_text(html[:start] + data + html[html.index("</script>", start):], encoding="utf-8")

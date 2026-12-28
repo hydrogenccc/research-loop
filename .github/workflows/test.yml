@@ -19,6 +19,7 @@ jobs:
       - run: uv run --locked python evaluation/stopping.py
       - run: uv run --locked python evaluation/explore_sim.py
       - run: uv run --locked python evaluation/item_sim.py
+      - run: uv run --locked python evaluation/outside.py table
       # 用本仓库自己的 Action 复验 DeepSeek 写的提交，结果在这次运行的摘要里
       - id: audit
         uses: ./

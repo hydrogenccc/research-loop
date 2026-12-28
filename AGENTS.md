@@ -13,7 +13,7 @@
 ## 规则
 
 - 跑什么、何时停、结论是什么由程序决定，模型只写文字。`decision` 记录只能由人写入。
-- 改动挑选或复验规则时重跑 `evaluation/explore_sim.py`，改动查看次数或停止规则时重跑 `evaluation/stopping.py`，改动按题复验的规则时重跑 `evaluation/item_sim.py`。
+- 改动挑选或复验规则时重跑 `evaluation/explore_sim.py`，改动查看次数或停止规则时重跑 `evaluation/stopping.py`，改动按题复验的规则时重跑 `evaluation/item_sim.py` 和 `evaluation/outside.py table`。
 - `audit` 默认不把代码发给任何模型，只有用户加了 `--untangle` 才可以。
 - 新增检查项时同时补能触发和不能触发它的测试，并更新报告里的“没有检查”。
 - 评测结果全部公布，包括没赢的。`docs/index.html` 里的数据由 `evaluation/agent_loops.py table` 写入，不要手改数字。
