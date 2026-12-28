@@ -13,7 +13,7 @@
   git clone https://github.com/nurlingo/autoresearch data/eval/third/autoresearch   （用的是 7803f5f）
   https://huggingface.co/datasets/nurlingo/quran-recitation-detect-split 里的三个文件，放到 data/eval/third/set（CC BY 4.0）
 
-运行（不问模型，不花钱，约十分钟）：uv run --locked python evaluation/outside.py
+运行（不问模型，不花钱，约二十分钟）：uv run --locked python evaluation/outside.py
 """
 
 import json
