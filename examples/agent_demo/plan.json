@@ -1,24 +1,15 @@
 {
-  "goal": "提高客服意图识别的准确率",
-  "metric": "accuracy",
-  "context": "agent.py 里的 answer(text, labels, examples, ask) 判断一条英文客户提问属于 77 种意图里的哪一种，返回意图名，要和 labels 里的写法完全一样。examples 是 400 条带答案的提问。ask(提示词, **选项) 返回模型的回答，默认 temperature 为 0。平均每条最多问 2 次模型，每次回答最多 60 个 token。只用 Python 标准库。",
+  "goal": "提高客服意图识别的正确率",
+  "questions": "questions.csv",
   "editable": ["agent.py"],
-  "readable": ["loop.py", "ask.py"],
-  "prepare": ["{python}", "task.py", "prepare", "{split}", "{seed}", "{input}", "{answer}"],
-  "run": ["{python}", "loop.py", "{input}", "{output}", "{seed}"],
-  "score": ["{python}", "task.py", "score", "{answer}", "{output}"],
+  "readable": ["examples.csv"],
+  "context": "客户的提问是英文，一共 77 种意图。examples.csv 里有 385 条带答案的提问，每种意图 5 条。平均每道题最多问 2 次模型，每次回答最多 60 个 token。只用 Python 标准库。",
+  "ideas": 4,
+  "timeout": 240,
   "model": {
     "name": "deepseek-flash",
-    "calls": 100,
     "options": {"thinking": {"type": "disabled"}, "max_tokens": 60},
     "prices": {"input": 2, "cached": 0.04, "output": 8},
     "budget": 2
-  },
-  "by_item": true,
-  "ideas": 4,
-  "screen_seeds": 1,
-  "test_seeds": 8,
-  "lean_seeds": 5,
-  "timeout": 240,
-  "workers": 6
+  }
 }

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "research-loop"
 version = "0.1.0"
-description = "Let coding agents improve training code, and report only what survives retesting"
+description = "Retest AI-written commits one by one on unseen questions, and keep only what really helped"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

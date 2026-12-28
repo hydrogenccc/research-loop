@@ -10,6 +10,7 @@ from research_loop import explore as exploring
 from research_loop.explore import any_decide, any_overview, list_studies
 from research_loop.gate import key_for
 from research_loop.study import StudyError, deepseek_write, load_plan, run, schedule
+from research_loop.table import about
 
 COMMANDS = ("run", "explore", "audit", "resume", "studies", "report", "diff", "decide")
 
@@ -152,12 +153,16 @@ def handle(args, journal):
                     key_for(plan["model"])
                 except OSError as error:
                     raise StudyError(str(error)) from error
+            if not past and plan["questions"]:
+                tell(about(plan))
             who = f"你指定的智能体（{' '.join(agent)[:60]}…）" if agent else "DeepSeek"
             if args.command == "audit":
                 files, commits = exploring.read_commits(plan, args.span)
                 if others := exploring.left_out(plan, args.span):
                     more = f" 等 {len(others)} 个文件" if len(others) > 5 else ""
                     tell(f"注意：这些提交还改了 {'、'.join(others[:5])}{more}，不在 editable 里，不算进来，一律用现在的版本。")
+                if exploring.may_have_seen(plan, args.span):
+                    tell(f"注意：{plan['questions']} 也在仓库里，写这些提交的 AI 可能见过答案。最好换一张它没见过的表。")
                 tell(f"逐个复验 {len(commits)} 个提交。只取其中的 {'、'.join(plan['editable'])}。你的仓库不会被改动。"
                      + (f"遇到拆不开的提交，会把代码发给{who}。" if args.untangle else ""))
                 study = exploring.explore(journal, plan, files, isolated=not args.no_isolation, tell=tell, commits=commits,

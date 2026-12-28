@@ -27,7 +27,7 @@ from statistics import mean
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from research_loop import sandbox, study
+from research_loop import sandbox, study, table
 from research_loop.campaign import Artifact, Stage
 from research_loop.check import _number, interval, t_quantile
 from research_loop.evidence import bounds, hopeless
@@ -45,7 +45,7 @@ BROKEN, REPEATED, NO_ANSWER = "运行失败", "和试过的一样", "没有给�
 BETTER, WORSE, UNSURE = "真有用", "变差了", "看不出"  # 按题复验后的三种说法
 DEFAULTS = {"lower_is_better": False, "context": "", "readable": [], "agent": [], "prove_each": True, "ideas": 12,
             "screen_seeds": 3, "first_seeds": 8, "max_seeds": 32, "test_seeds": 12, "timeout": 120, "workers": 4,
-            "model": {}, "by_item": False, "lean_seeds": 6}
+            "model": {}, "by_item": False, "lean_seeds": 6, "questions": "", "call": "agent.answer", "check": ""}
 COMMANDS = {"prepare": ("{input}", "{answer}", "{seed}", "{split}"), "run": ("{input}", "{output}", "{seed}"),
             "score": ("{answer}", "{output}")}
 
@@ -86,8 +86,10 @@ def load_plan(path):
     unknown = set(plan) - {"goal", "metric", "editable", *COMMANDS, *DEFAULTS}
     if unknown:
         raise StudyError(f"不认识的字段：{'、'.join(sorted(unknown))}")
-    plan = DEFAULTS | plan
     folder = path.parent
+    if plan.get("questions"):
+        plan = table.expand(plan, folder)
+    plan = DEFAULTS | plan
     for name in ("goal", "metric"):
         if not isinstance(plan.get(name), str) or not plan[name].strip():
             raise StudyError(f"计划缺少 {name}")
@@ -126,8 +128,9 @@ def load_plan(path):
         raise StudyError(f"{'、'.join(sorted(overlap))} 负责出题或打分，不能让智能体修改")
     if not locked:
         raise StudyError("prepare 和 score 里要写明计划文件夹里的脚本")
-    plan["locked"] = {name: _digest(_inside(folder, name).read_bytes())
-                      for name in sorted(locked | set(plan["readable"]))}
+    for name in plan["readable"]:
+        _inside(folder, name)
+    plan["locked"] = {name: _digest((folder / name).read_bytes()) for name in sorted(locked | set(plan["readable"]))}
     plan["folder"] = str(folder)
     return plan, files
 
@@ -269,6 +272,7 @@ def _prompt(plan, files, history, broken, in_folder=False):
         "返回 JSON：idea（一句中文，写明改了什么、为什么）和 files（对象，键是文件名，值是修改后的完整文件内容）。\n"
         f"当前代码：{json.dumps(files, ensure_ascii=False)}\n")
     model = plan.get("model")
+    keep = "函数名和参数" if plan.get("questions") else "命令行参数和输出格式"
     limits = (f"只能问 {model['name']} 这一个模型，每次运行最多问 {model['calls']} 次。" if model else "只用一个线程。")
     draft = "" if not broken else (f"上一稿“{broken['idea']}”运行失败：{broken['error']}\n" + (
         "文件夹里已经是上一稿的代码。" if in_folder else f"上一稿代码：{json.dumps(broken['files'], ensure_ascii=False)}\n"))
@@ -281,7 +285,7 @@ def _prompt(plan, files, history, broken, in_folder=False):
     prompt = (
         f"你在改进{'一个会问大模型的智能体' if model else '一段机器学习代码'}。目标：{plan['goal']}\n指标 {plan['metric']}，{better}。\n{plan['context']}\n"
         "每次只做一个改动，说清为什么可能有效。代码在隔离环境里运行，不能联网，只能用已有的库，"
-        f"单次不能超过 {plan['timeout'] * HEADROOM:g} 秒，{limits}必须保留现有的命令行参数和输出格式。\n"
+        f"单次不能超过 {plan['timeout'] * HEADROOM:g} 秒，{limits}必须保留现有的{keep}。\n"
         f"{answer}试过的想法和结果：{json.dumps(history, ensure_ascii=False)}\n")
     if plan.get("notes"):
         prompt += f"现在的代码在开发题上的情况：\n{plan['notes']}\n"
@@ -314,7 +318,7 @@ def agent_propose(plan, files, history, broken, on_call):
                 note.write_text(prompt + problem, encoding="utf-8")
                 command = [part.replace("{prompt}", str(note)) for part in plan["agent"]]
                 if sandbox.available():
-                    command = sandbox.hide(command, _secrets(Path(plan["folder"])))
+                    command = sandbox.hide(command, _secrets(Path(plan["folder"]), plan.get("questions")))
                 done = subprocess.run(command, input=prompt + problem, cwd=work, capture_output=True, text=True,
                                       timeout=900)
                 if done.returncode:
@@ -346,11 +350,12 @@ def agent_propose(plan, files, history, broken, on_call):
     raise ValueError(f"智能体最后的输出：{said}\n{outcome}")  # 接新的智能体时，靠这段看出它哪里没按要求做
 
 
-def _secrets(folder):
-    """题目、答案和打分程序所在的文件夹，以及能翻出它们的 Git 历史。"""
+def _secrets(folder, questions=None):
+    """题目、答案和打分程序所在的文件夹，以及能翻出它们的 Git 历史。题目表可能放在别处，也要藏。"""
     git = subprocess.run(["git", "-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir"],
                          capture_output=True, text=True) if shutil.which("git") else None
-    return [folder, *([Path(git.stdout.strip())] if git and git.returncode == 0 else [])]
+    return [folder, *([Path(git.stdout.strip())] if git and git.returncode == 0 else []),
+            *([(folder / questions).resolve()] if questions else [])]
 
 
 def _last_json(text):
@@ -500,8 +505,9 @@ def explore(journal, plan=None, files=None, study_id=None, propose=None, isolate
     _check_isolation(start["isolated"])
     propose = propose or (agent_propose if plan.get("agent") else deepseek_propose)
     for name, digest in plan["locked"].items():
-        if _digest(_inside(Path(plan["folder"]), name).read_bytes()) != digest:
-            raise StudyError(f"{name} 在探索开始后被改过，结果前后不能比较。请新开一次探索")
+        file = Path(plan["folder"]) / name
+        if not file.is_file() or _digest(file.read_bytes()) != digest:
+            raise StudyError(f"{name} 在开始后被改过或删掉了，结果前后不能比较。请新开一次探索")
     lab = Lab(plan, journal, study_id, records, start["isolated"], tell)
     lab.opened = _opened_before(journal, study_id, plan, start.get("commits"))
     lab.once(Stage.EXPERIMENT_SPEC, "spec", lambda: {
@@ -577,6 +583,12 @@ def left_out(plan, span):
     """提交里也改过、但不在 editable 里的文件。它们一律用现在文件夹里的，不算进来。"""
     names = _git(plan, "diff", "--name-only", "--relative", "-z", *_ends(plan, span)).decode(errors="replace").split("\0")
     return [n for n in names if n and not any(n == one or n.startswith(one + "/") for one in plan["editable"])]
+
+
+def may_have_seen(plan, span):
+    """题目表也在这些提交所在的仓库里，写提交的 AI 就可能看过答案。"""
+    return bool(plan.get("questions")) and subprocess.run(
+        ["git", "-C", plan["folder"], "cat-file", "-e", f"{_ends(plan, span)[1]}:./{plan['questions']}"], capture_output=True).returncode == 0
 
 
 def read_commits(plan, span):

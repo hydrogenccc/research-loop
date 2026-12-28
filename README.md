@@ -24,13 +24,30 @@ uv run --locked research-loop-desk     # 在页面里看每个提交的区间和
 
 ## 怎么用
 
-写一份 `plan.json`，放在仓库根目录或包含这些代码的文件夹里。用 `editable` 指明允许修改哪些文件或文件夹，再给三条命令：
+准备三样东西。一张带标准答案的题目表 `questions.csv`，至少 100 道题，也可以是 JSONL：
 
-| 命令 | 做什么 | 谁写 |
-|---|---|---|
-| `prepare` | 出题，答案单独存放 | 你，锁定不让改 |
-| `run` | 运行要改进的程序，输出答案 | AI 可以改 |
-| `score` | 对照答案打分，最后一行输出 JSON | 你，锁定不让改 |
+```csv
+question,answer
+How do I locate my card?,card_arrival
+```
+
+一个答题的函数，写在 `agent.py` 里。参数名就是表里的列名，要问大模型就再加一个 `ask`：
+
+```python
+def answer(question, ask):
+    return ask(f"Which intent is this? {question}")
+```
+
+一份 `plan.json`，写明允许 AI 改哪些文件或文件夹：
+
+```json
+{
+  "goal": "提高客服意图识别的正确率",
+  "questions": "questions.csv",
+  "editable": ["agent.py"],
+  "model": {"name": "deepseek-flash"}
+}
+```
 
 然后看你手上有什么：
 
@@ -40,10 +57,15 @@ research-loop explore plan.json              # 还没有：让 AI 自己找改�
 research-loop diff --proven <编号>           # 取出只含真有用改动的补丁
 ```
 
+- **题怎么分**：一小部分留给 AI 找改进，其余封存，只用来复验。开始前会告诉你，这些题大约能认出多大的提升。
+- **别让 AI 先看到这张表**：复验已有的提交时，表最好放在仓库外面，`questions` 写它的路径就行。
+- **答案不必一模一样时**：写一个 `check.py`，里面的 `check(row, got)` 返回 0 到 1 的得分，计划里加上 `"check": "check.py"`。
+- **一张表装不下时**：比如要改的是训练代码，就[自己写出题和打分](#自己写出题和打分)。
+
 三个示例可以照着改：
 
 - [`audit_demo`](examples/audit_demo)：复验检索程序的提交，不用密钥。
-- [`agent_demo`](examples/agent_demo)：改进一个会问大模型的客服意图识别智能体。
+- [`agent_demo`](examples/agent_demo)：用一张题目表，改进会问大模型的客服意图识别智能体。
 - [`explore_demo`](examples/explore_demo)：改进一段训练代码，也可以换成开源编码智能体 Aider 来改。
 
 装进你自己的 Python 环境：`uv pip install git+https://github.com/hydrogenccc/research-loop`。
@@ -77,31 +99,41 @@ jobs:
 
 - **提交缠在一起**：几个提交常常改到同一处，程序没法单独去掉其中一个。加 `--untangle` 可以让模型来拆，会把代码发给它；拆出来的照样换新题检验。
 - **出多少题**：要认出 12 个百分点的提升大约要 240 道题，8 个百分点要 560 道，5 个百分点要 1100 道（[模拟](evaluation/ITEM_SIM.md)，八成把握）。
-- **看不出的想再查**：多备些题，把计划里的 `test_seeds` 调大，再跑一次。前面的题接着用，问过模型的不再花钱，结论仍然有效。加得太少、还是看不到希望的，它照样会提前停。
+- **看不出的想再查**：换一张题更多、没用过的新表再跑一次。自己写出题程序的，把 `test_seeds` 调大就行，前面的题接着用，问过模型的不再花钱，结论仍然有效；加得太少、还是看不到希望的，它照样会提前停。
 
 ### 要改的是会问模型的智能体
 
-在计划里写明模型，代码就能通过一个小窗口问它，用法和 OpenAI 的接口一样：
+在计划里写明模型，代码就能通过一个小窗口问它。`ask(提示词)` 返回回答的文字；也可以用 OpenAI 的 SDK，地址和临时密钥已经放在环境变量里。
 
 ```json
-"model": {"name": "deepseek-flash", "calls": 100, "prices": {"input": 2, "cached": 0.04, "output": 8}, "budget": 5},
-"by_item": true
+"model": {"name": "deepseek-flash", "prices": {"input": 2, "cached": 0.04, "output": 8}, "budget": 5}
 ```
 
-- **密钥不给它**：放在 `RESEARCH_MODEL_ENV` 指向的 `.env` 里，由外面的程序代问。模型换不了，每次运行最多问 `calls` 次。
+- **密钥不给它**：放在 `RESEARCH_MODEL_ENV` 指向的 `.env` 里，由外面的程序代问。模型换不了，提问次数也有上限（`calls`，用题目表时默认平均每道题 3 次）。
 - **花费有上限**：花到 `budget` 就停，跑完的都留着，`resume --budget` 可以接着跑。
 - **省钱**：几版代码答同一批题时，一模一样的提问只真的问一次。
-- **`by_item`**：每道题各答各的、互不影响时才能写。`score` 要多输出 `items`，也就是每道题的得分。
+
+### 自己写出题和打分
+
+不写 `questions`，换成三条命令，可以照着 [`audit_demo`](examples/audit_demo) 改：
+
+| 命令 | 做什么 | 谁写 |
+|---|---|---|
+| `prepare` | 出题，答案单独存放 | 你，锁定不让改 |
+| `run` | 运行要改进的程序，输出答案 | AI 可以改 |
+| `score` | 对照答案打分，最后一行输出 JSON | 你，锁定不让改 |
+
+每道题各答各的、互不影响时，写上 `"by_item": true`，`score` 要多输出 `items`，也就是每道题的得分。
 
 ### 要改的是训练代码
 
-训练一次会同时影响所有题，所以不写 `by_item`，改按随机种子复验：先用 3 个种子快速挑选，再换新种子证实，最后打开封存的测试集，只开一次。
+训练一次会同时影响所有题，所以不写 `by_item`，按随机种子复验：先用 3 个种子快速挑选，再换新种子证实，最后打开封存的测试集，只开一次。
 
 ### 让 AI 自己找改进
 
 默认用 DeepSeek 提想法：复制 `.env.example` 为 `.env` 填好，再运行 `export RESEARCH_MODEL_ENV="$PWD/.env"`。也可以在计划里写 `"agent": ["命令", "参数"]`，换成你自己的编码智能体，已用 Aider 0.86.2 跑通。
 
-- **会发出去什么**：允许修改的代码、计划里的说明、每个想法的结果和报错，以及打分程序写的 `notes`（开发题的错例）。复验用的题不会发出去。
+- **会发出去什么**：允许修改的代码、计划里的说明、每个想法的结果和报错，以及开发题的错例。复验用的题不会发给它。
 - **断了接着跑**：`research-loop resume <编号>`，跑过的和问过的都不重复。
 
 ### 隔离

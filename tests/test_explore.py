@@ -175,7 +175,7 @@ class ExploreTest(unittest.TestCase):
         with self.assertRaises(ConnectionError):
             explore(self.journal, plan, files, propose=self.propose(ConnectionError()), isolated=False)
         (self.root / "task.py").write_text(TASK + "\n# 改过")
-        with self.assertRaisesRegex(StudyError, "task.py 在探索开始后被改过"):
+        with self.assertRaisesRegex(StudyError, "task.py 在开始后被改过或删掉了"):
             explore(self.journal, study_id=self.journal.list_campaigns()[0]["id"], propose=self.propose(model(1)))
 
     def test_broken_code_is_repaired_once(self):

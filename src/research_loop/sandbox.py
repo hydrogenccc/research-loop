@@ -77,8 +77,8 @@ def hide(command, paths):
         return [TOOL, "-p", f"(version 1)(allow default)(deny file-read* file-write* {' '.join(map(_quote, paths))})", *command]
     # 换掉 /proc，免得从别的进程那里绕回原来的文件夹。
     out = [shutil.which("bwrap"), "--dev-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "--die-with-parent"]
-    for path in map(str, paths):
-        out += ["--tmpfs", path]
+    for path in map(Path, paths):
+        out += ["--tmpfs", str(path)] if path.is_dir() else ["--ro-bind", "/dev/null", str(path)]
     return [*out, *command]
 
 
