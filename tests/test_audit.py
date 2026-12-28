@@ -162,7 +162,7 @@ class AuditTest(unittest.TestCase):
             explore(self.journal, plan, files, commits=commits)
         study = self.journal.list_campaigns()[0]["id"]
         with redirect_stdout(StringIO()) as out:
-            self.assertEqual(handle(Namespace(command="resume", study=study, model=None), self.journal), 0)
+            self.assertEqual(handle(Namespace(command="resume", study=study, model=None, budget=None), self.journal), 0)
         view = overview(self.journal, study)
         self.assertEqual([i["proof"] for i in view["ideas"]], [i["proof"] for i in whole["ideas"]])
         self.assertEqual(view["runs"], whole["runs"])

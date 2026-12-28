@@ -187,7 +187,7 @@ function exploration(v) {
       end?.held && h("pre", {}, `research-loop diff ${v.study} > 改动.patch\ngit apply 改动.patch`), diffView(v.diff)),
     v.proven_diff && !v.lean && end?.held && !v.audit && h("details", {}, h("summary", {}, `去掉末尾 ${v.unproven_tail} 个没有单独证实的改动`), h("p", {class: "small muted"}, "这个版本没有单独上过测试集。"),
       h("pre", {}, `research-loop diff --proven ${v.study} > 改动.patch\ngit apply 改动.patch`), diffView(v.proven_diff)),
-    h("p", {class: "small muted", style: "margin-top:18px"}, `${v.runs} 次运行，${v.failed} 次失败，共 ${v.run_seconds} 秒${v.audit ? "" : `；调用${p.agent?.length ? "智能体" : "模型"} ${v.model_calls} 次${v.tokens ? `，${v.tokens} 个 token` : ""}`}。`),
+    h("p", {class: "small muted", style: "margin-top:18px"}, `${v.runs} 次运行，${v.failed} 次失败，共 ${v.run_seconds} 秒${v.audit ? "" : `；调用${p.agent?.length ? "智能体" : "模型"} ${v.model_calls} 次${v.tokens ? `，${v.tokens} 个 token` : ""}`}${v.paid ? `；答题花了 ${num(v.paid)}` : ""}。`),
     h("details", {}, h("summary", {}, "开始前登记的计划"), h("pre", {}, JSON.stringify(p, null, 2))));
 }
 

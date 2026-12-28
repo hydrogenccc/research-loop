@@ -29,6 +29,7 @@ def add_commands(commands):
     again.add_argument("study")
     for parser in (start, again):
         parser.add_argument("--model", choices=["deepseek"], help="由模型写结论；不填就用固定句式")
+    again.add_argument("--budget", type=float, help="换掉计划里的花费上限，和 prices 用同一种货币")
     commands.add_parser("studies", help="列出所有研究")
     commands.add_parser("report", help="查看一项研究").add_argument("study")
     patch = commands.add_parser("diff", help="输出探索留下的改动，可以交给 git apply")
@@ -48,7 +49,8 @@ def explore_lines(view):
     lines = [plan["goal"], f"状态：{view['status']}",
              f"{view['runs']} 次运行，{view['failed']} 次失败，用时 {view['run_seconds']} 秒；"
              f"调用{'智能体' if plan.get('agent') else '模型'} {view['model_calls']} 次"
-             + (f"，{view['tokens']} 个 token" if view["tokens"] else "")]
+             + (f"，{view['tokens']} 个 token" if view["tokens"] else "")
+             + (f"；它答题花了 {view['paid']:.3g}" if view["paid"] else "")]
     before = view["cost"]
     for item in view["ideas"]:
         gap = item.get("screen")
@@ -154,7 +156,7 @@ def handle(args, journal):
                      f"最多试 {plan['ideas']} 个想法。你的文件不会被改动。")
                 study = exploring.explore(journal, plan, files, isolated=not args.no_isolation, tell=tell)
             else:
-                study = exploring.explore(journal, study_id=args.study, tell=tell)
+                study = exploring.explore(journal, study_id=args.study, tell=tell, budget=args.budget)
             print("\n" + "\n".join(as_lines(any_overview(journal, study))))
             print(f"\n研究编号 {study}")
         elif args.command in ("run", "resume"):

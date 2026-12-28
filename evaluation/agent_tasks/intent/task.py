@@ -14,18 +14,18 @@ SIZE = {"dev": 50, "test": 40, "truth": 50}  # 每批几道
 START = {"dev": 400, "test": 600, "truth": 5000}
 
 
-def rows():
+def rows(rep):
     found = {}
     for name in ("bank_train.csv", "bank_test.csv"):
         with (RAW / name).open(encoding="utf-8") as file:
             found |= {r["text"].strip(): r["category"] for r in csv.DictReader(file)}
     everything = sorted(found.items())
-    random.Random(20261228).shuffle(everything)
+    random.Random(20261228 + int(rep)).shuffle(everything)
     return everything
 
 
-def prepare(split, seed, input_dir, answer_dir):
-    everything, start = rows(), START[split] + int(seed) * SIZE[split]
+def prepare(rep, split, seed, input_dir, answer_dir):
+    everything, start = rows(rep), START[split] + int(seed) * SIZE[split]
     batch = everything[start:start + SIZE[split]]
     data = {"labels": sorted({y for _, y in everything}), "examples": everything[:400], "texts": [x for x, _ in batch]}
     Path(input_dir, "data.json").write_text(json.dumps(data), encoding="utf-8")

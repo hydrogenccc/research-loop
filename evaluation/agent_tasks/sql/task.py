@@ -14,7 +14,7 @@ from pathlib import Path
 
 RAW = next(p for p in Path(__file__).resolve().parents if (p / "data/eval/raw").is_dir()) / "data/eval/raw"
 SIZE = {"dev": 50, "test": 40, "truth": 40}  # 每批几道
-START = {"dev": 0, "test": 50, "truth": 530}
+START = {"dev": 0, "test": 50, "truth": 730}
 
 
 def connect(name):
@@ -27,16 +27,16 @@ def tables(name):
         return "\n".join(f"{t}({', '.join(r[1] for r in db.execute(f'PRAGMA table_info(`{t}`)'))})" for t in names)
 
 
-def questions():
+def questions(rep):
     names = {p.stem for p in (RAW / "bird_db").glob("*.sqlite")}
     found = [q for q in json.loads((RAW / "dev_20240627" / "dev.json").read_text(encoding="utf-8")) if q["db_id"] in names]
-    random.Random(20261228).shuffle(found)
+    random.Random(20261228 + int(rep)).shuffle(found)
     return found
 
 
-def prepare(split, seed, input_dir, answer_dir):
+def prepare(rep, split, seed, input_dir, answer_dir):
     start = START[split] + int(seed) * SIZE[split]
-    batch, truth = questions()[start:start + SIZE[split]], []
+    batch, truth = questions(rep)[start:start + SIZE[split]], []
     for q in batch:
         with connect(q["db_id"]) as db:
             truth.append({"id": q["question_id"], "question": q["question"], "sql": q["SQL"],

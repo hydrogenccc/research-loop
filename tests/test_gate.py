@@ -10,8 +10,10 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from research_loop import gate, sandbox
-from research_loop.explore import load_plan, run_once
+from research_loop.explore import explore, load_plan, overview, run_once
 from research_loop.gate import Answers, Gate
+from research_loop.journal import Journal
+from research_loop.study import StudyError
 
 TASK = """
 import json, sys
@@ -19,7 +21,7 @@ from pathlib import Path
 if sys.argv[1] == "prepare":
     Path(sys.argv[2], "x.txt").write_text(sys.argv[4])
 else:
-    print(json.dumps({"score": 1, "notes": Path(sys.argv[3], "said.json").read_text()}))
+    print(json.dumps({"score": 1, "items": {"0": 1}, "notes": Path(sys.argv[3], "said.json").read_text()}))
 """
 AGENT = """
 import json, os, socket, sys
@@ -70,7 +72,7 @@ class GateTest(unittest.TestCase):
         self.model = {"name": "small", "calls": 5, "key": "FAKE_KEY", "url": f"http://127.0.0.1:{self.upstream.server_port}",
                       "options": {"max_tokens": 9}}
 
-    def plan(self, *questions):
+    def plan(self, *questions, more={}):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
@@ -80,7 +82,7 @@ class GateTest(unittest.TestCase):
             "goal": "g", "metric": "score", "editable": ["agent.py"], "model": self.model, "timeout": 30,
             "prepare": ["{python}", "task.py", "prepare", "{input}", "{answer}", "{seed}", "{split}"],
             "run": ["{python}", "agent.py", "{input}", "{output}", "{seed}"],
-            "score": ["{python}", "task.py", "score", "{answer}", "{output}"]}), encoding="utf-8")
+            "score": ["{python}", "task.py", "score", "{answer}", "{output}"]} | more), encoding="utf-8")
         return load_plan(root / "plan.json")
 
     @unittest.skipUnless(sandbox.available(), "这台电脑没有可用的隔离环境")
@@ -89,7 +91,7 @@ class GateTest(unittest.TestCase):
         row = run_once(plan, files, "dev", 0)
         self.assertEqual(row["status"], "ok", row.get("error"))
         self.assertEqual(json.loads(row["notes"]), [["1"], "连不上", False])
-        self.assertEqual(row["model"], {"calls": 1, "reused": 0, "input": 10, "cached": 4, "output": 2})
+        self.assertEqual(row["model"], {"calls": 1, "reused": 0, "input": 10, "cached": 4, "output": 2, "paid": 0})
         key, body = self.upstream.asked[0]
         self.assertEqual((key, body["model"], body["max_tokens"]), ("Bearer real-key", "small", 9))
 
@@ -116,6 +118,24 @@ class GateTest(unittest.TestCase):
         with patch.object(gate, "WAITS", (0, 0)), self.assertRaisesRegex(OSError, "一直没有正常回答"):
             run_once(*self.plan("甲"), "dev", 0, False, Answers())
         self.assertEqual(len(self.upstream.asked), 1 + 3)
+
+    def test_spending_stops_at_the_budget_and_can_go_on(self):
+        self.model |= {"prices": {"input": 100_000, "cached": 0, "output": 200_000}}  # 每次提问 0.6 + 0.4 = 1
+        with self.assertRaisesRegex(StudyError, "budget"):
+            self.plan("甲", more={"model": self.model | {"budget": -1}})
+        plan, files = self.plan("甲", "乙", more={"model": self.model | {"budget": 3}, "workers": 1, "by_item": True, "test_seeds": 3})
+        changed = {"agent.py": files["agent.py"].replace("'甲', ", "")}  # 少问一句，剩下那句和原来的一样，不另花钱
+        commits = [{"id": "abc1234", "title": "少问一句", "files": changed}]
+        with TemporaryDirectory() as directory:
+            journal = Journal(Path(directory) / "db.sqlite3")
+            with self.assertRaisesRegex(OSError, "已经花了 4，到了上限 3"):
+                explore(journal, plan, files, isolated=False, commits=commits)
+            study = journal.list_campaigns()[0]["id"]
+            self.assertEqual((overview(journal, study)["paid"], len(self.upstream.asked)), (4, 4))
+            explore(journal, study_id=study, budget=9)
+            view = overview(journal, study)
+        self.assertEqual((view["paid"], len(self.upstream.asked), view["runs"]), (6, 6, 6))
+        self.assertEqual([view["cost"]["price"], view["ideas"][0]["cost"]["price"]], [2000, 1000])
 
     def test_window_rules(self):
         def post(window, body, token=None, path="/chat/completions"):

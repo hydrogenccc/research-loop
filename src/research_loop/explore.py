@@ -31,7 +31,7 @@ from research_loop import sandbox, study
 from research_loop.campaign import Artifact, Stage
 from research_loop.check import _number, interval, t_quantile
 from research_loop.evidence import bounds, hopeless
-from research_loop.gate import Answers, Gate, key_for
+from research_loop.gate import Answers, Gate, key_for, price
 from research_loop.record import recorder
 from research_loop.study import WAITING, StudyError, schedule
 
@@ -116,7 +116,7 @@ def load_plan(path):
 
 def _check_model(model):
     """智能体要问的模型：name 和 calls（每次运行最多问几次）必填。"""
-    known = {"name": str, "calls": int, "url": str, "key": str, "options": dict, "prices": dict}
+    known = {"name": str, "calls": int, "url": str, "key": str, "options": dict, "prices": dict, "budget": (int, float)}
     if not isinstance(model, dict) or set(model) - set(known):
         raise StudyError(f"model 要写成对象，字段只能是 {'、'.join(known)}")
     if model and not {"name", "calls"} <= set(model):
@@ -127,6 +127,8 @@ def _check_model(model):
     prices = model.get("prices", {})
     if prices and (set(prices) != {"input", "cached", "output"} or any(_number(p) is None for p in prices.values())):
         raise StudyError("prices 要写明 input、cached、output，单位是每百万 token 的价格")
+    if "budget" in model and (not prices or model["budget"] < 0):
+        raise StudyError("budget（最多花多少钱）要大于 0，还要写明 prices，不然算不出花了多少")
 
 
 def _digest(data):
@@ -369,11 +371,11 @@ class Lab:
         self.answers = Answers(journal.path.with_name(journal.path.stem + "-answers.sqlite3")) if plan.get("model") else None
         self.save = recorder(journal, study_id, records[-1]["id"])
         self.original = code_id(records[0]["content"]["files"]) if "files" in records[0]["content"] else None
-        self.done, self.kept = {}, {}
+        self.done, self.kept, self.paid = {}, {}, 0
         for r in records:
             c = r["content"]
             if r["stage"] == Stage.EXECUTION:
-                self.done[c["code"], c["split"], c["seed"]] = c["row"]
+                self._count((c["code"], c["split"], c["seed"]), c["row"])
             elif "key" in c:
                 self.kept[c["key"]] = c
 
@@ -385,22 +387,37 @@ class Lab:
             self.kept[key] = content
         return self.kept[key]
 
+    def _count(self, key, row):
+        self.done[key] = row
+        self.paid += (row.get("model") or {}).get("paid", 0)
+
+    def _store(self, key, row):
+        if key not in self.done:
+            self._count(key, row)
+            self.save(Stage.EXECUTION, code=key[0], split=key[1], seed=key[2], row=row)
+
+    def _run(self, key, files):
+        most = (self.plan.get("model") or {}).get("budget", math.inf)
+        if self.paid >= most:
+            raise OSError(f"问模型已经花了 {self.paid:.3g}，到了上限 {most:g}。想继续就在 resume 后面用 --budget 写一个更高的上限")
+        extra = (self.answers,) if self.answers else ()
+        return run_once(self._limits(key), files, *key[1:], self.isolated, *extra)
+
     def values(self, versions, split, seeds):
         """并行跑几份代码在几个种子上的结果。返回每份代码的结果列表，已按方向换算成越大越好。"""
         seeds = list(seeds)
         jobs = {(code_id(files), split, seed): files for files in versions for seed in seeds}
         todo = {key: files for key, files in jobs.items() if key not in self.done}
         with ThreadPoolExecutor(min(self.plan["workers"], len(todo) or 1)) as pool:
-            extra = (self.answers,) if self.answers else ()
-            running = {pool.submit(run_once, self._limits(key), files, split, key[2], self.isolated, *extra): key
-                       for key, files in todo.items()}
+            running = {pool.submit(self._run, key, files): key for key, files in todo.items()}
             try:
                 for future in as_completed(running):
-                    code, _, seed = key = running[future]
-                    self.done[key] = row = future.result()
-                    self.save(Stage.EXECUTION, code=code, split=split, seed=seed, row=row)
-            except BaseException:
+                    self._store(running[future], future.result())
+            except BaseException:  # 不再开新的；已经在跑的等它跑完也记下来，钱已经花了
                 pool.shutdown(cancel_futures=True)
+                for future, key in running.items():
+                    if not future.cancelled() and not future.exception():
+                        self._store(key, future.result())
                 raise
         sign = -1 if self.plan["lower_is_better"] else 1
         rows = [[self.done[code_id(files), split, seed] for seed in seeds] for files in versions]
@@ -437,10 +454,10 @@ class Lab:
 # ---------- 流程 ----------
 
 def explore(journal, plan=None, files=None, study_id=None, propose=None, isolated=True, tell=lambda text: None,
-            commits=None):
+            commits=None, budget=None):
     """开始或接着跑一次探索，返回编号。propose 不填时，按计划用 agent 命令或 DeepSeek。
 
-    给了 commits（见 read_commits）就不再找想法，直接把这些提交逐个复验。
+    给了 commits（见 read_commits）就不再找想法，直接把这些提交逐个复验。budget 临时换掉计划里的花费上限。
     """
     if study_id is None:
         _check_isolation(isolated)
@@ -454,6 +471,9 @@ def explore(journal, plan=None, files=None, study_id=None, propose=None, isolate
     plan, original = start["explore"], start["files"]
     if _conclusion(records):
         raise StudyError("这次探索已经结束了")
+    if budget is not None:
+        plan = plan | {"model": plan["model"] | {"budget": budget}}
+        _check_model(plan["model"])
     _check_isolation(start["isolated"])
     propose = propose or (agent_propose if plan.get("agent") else deepseek_propose)
     for name, digest in plan["locked"].items():
@@ -878,6 +898,7 @@ def overview(journal, study_id):
             "whole": proofs.get("all"),
             "runs": len(runs), "failed": sum(r["row"]["status"] != "ok" for r in runs),
             "run_seconds": round(sum(r["row"]["seconds"] for r in runs), 1), "model_calls": len(calls),
+            "paid": round(sum((r["row"].get("model") or {}).get("paid", 0) for r in runs), 4),
             "tokens": sum(c["input_tokens"] + c["output_tokens"] for c in calls)}
 
 
@@ -896,9 +917,7 @@ def _costs(plan, runs):
         n = one.pop("questions")
         out[code] = {name: round(value / n, 2) for name, value in one.items()}
         if prices:  # 每千道题的价钱
-            out[code]["price"] = round((  # 单价是每百万 token 的
-                (one["input"] - one["cached"]) * prices["input"] + one["cached"] * prices["cached"]
-                + one["output"] * prices["output"]) / n / 1000, 4)
+            out[code]["price"] = round(1000 * price(prices, one) / n, 4)
     return out
 
 

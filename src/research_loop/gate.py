@@ -49,6 +49,12 @@ def key_for(model):
     return found
 
 
+def price(prices, used):
+    """这些 token 一共多少钱。单价是每百万 token 的。"""
+    return ((used["input"] - used["cached"]) * prices["input"] + used["cached"] * prices["cached"]
+            + used["output"] * prices["output"]) / 1e6
+
+
 class Answers:
     """问过的提问和回答。中断后接着跑，已经付过钱的不再问。"""
 
@@ -103,7 +109,8 @@ class Gate:
     def __init__(self, model, key, answers, scope, unix=None):
         self.model, self.key, self.answers, self.scope = model, key, answers, scope
         self.token, self.lock, self.seen = secrets.token_urlsafe(24), threading.Lock(), Counter()
-        self.used = {"calls": 0, "reused": 0, "input": 0, "cached": 0, "output": 0}
+        # 前几项按代码问了多少算，不管是不是重复的；paid 是真花出去的钱，重复的提问不另花钱
+        self.used = {"calls": 0, "reused": 0, "input": 0, "cached": 0, "output": 0, "paid": 0}
         self.trouble = None  # 模型服务本身出了故障。这时不能怪到代码头上
         self.unix = unix
         self.server = _Unix(str(unix), self._handler()) if unix else _Server(("127.0.0.1", 0), self._handler())
@@ -174,12 +181,15 @@ class Gate:
             self.trouble = str(error)
             return 502, self.trouble
         usage = reply.get("usage") or {}
-        cached = usage.get("prompt_cache_hit_tokens") or (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+        one = {"input": usage.get("prompt_tokens", 0), "output": usage.get("completion_tokens", 0),
+               "cached": usage.get("prompt_cache_hit_tokens")
+               or (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0}
         with self.lock:
             self.used["reused"] += not new
-            self.used["input"] += usage.get("prompt_tokens", 0)
-            self.used["cached"] += cached
-            self.used["output"] += usage.get("completion_tokens", 0)
+            if new and self.model.get("prices"):
+                self.used["paid"] += price(self.model["prices"], one)
+            for kind, count in one.items():
+                self.used[kind] += count
         return 200, reply
 
     def _ask(self, text):
