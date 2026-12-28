@@ -686,7 +686,7 @@ def _confirm(lab, chain):
         else:
             for i in range(1, len(chain)):
                 step = test(f"proof-{i}", chain[i], chain[i - 1], len(chain) - 1)
-                lab.tell(f"第 {i} 个留下的改动：" + ("单独得到证实" if step["proven"] else "没有单独证实"))
+                lab.tell(f"第 {i} 个{lab.unit}：" + ("单独得到证实" if step["proven"] else "没有单独证实"))
     return whole
 
 
@@ -899,16 +899,17 @@ def _opened_before(journal, study_id, plan, commits):
 
 def _finish(lab, chain, proof):
     """整体证实后才打开封存的测试集，只比较原来的代码和最后的代码。"""
-    plan, kept = lab.plan, len(chain) - 1
+    plan, kept, commits = lab.plan, len(chain) - 1, lab.unit == "提交"
     if not kept:
         return {"kind": "conclusion", "status": "没有找到改进", "test": None,
                 "text": "没有找到更好的改动，测试集没有打开。"}
     if not proof["proven"]:
         why = f"复验时运行失败：{proof['error']}" if proof["error"] else "换一批种子后看不出优势"
         return {"kind": "conclusion", "status": "没有找到改进", "test": None,
-                "text": f"探索时留下了 {kept} 个看起来更好的改动，但{why}，不建议采用。测试集没有打开。"}
+                "text": (f"复验了 {kept} 个提交，" if commits else f"探索时留下了 {kept} 个看起来更好的改动，")
+                + f"但{why}，不建议采用。测试集没有打开。"}
     steps = [lab.kept[f"proof-{i}"]["proven"] for i in range(1, kept + 1) if f"proof-{i}" in lab.kept]
-    head = f"留下 {kept} 个改动，整体改进得到证实，" + (
+    head = f"{'复验了' if commits else '留下'} {kept} 个{lab.unit}，整体改进得到证实，" + (
         f"其中 {sum(steps)} 个单独得到证实。" if steps else "没有逐个复验。")
     (new, old), rows = lab.values((chain[-1], chain[0]), "test", range(TEST_START, TEST_START + plan["test_seeds"]))
     error = next((r["error"] for r in rows[0] + rows[1] if r["status"] != "ok"), None)

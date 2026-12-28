@@ -13,7 +13,7 @@ from research_loop import sandbox
 from research_loop.explore import BETTER, BROKEN, UNSURE, WORSE, code_id, explore, load_plan, overview, read_commits
 from research_loop.journal import Journal
 from research_loop.study import StudyError
-from research_loop.study_cli import handle
+from research_loop.study_cli import as_lines, handle
 
 # 每批 40 道题。智能体答对的概率就是它写的 LEVEL；同一道题的运气对每版代码都一样。
 TASK = """
@@ -227,6 +227,17 @@ class AuditTest(unittest.TestCase):
         self.assertEqual([i["proof"] for i in view["ideas"]], [i["proof"] for i in whole["ideas"]])
         self.assertEqual(view["runs"], whole["runs"])
         self.assertIn("真有用：+0.", out.getvalue())
+
+    def test_training_code_is_checked_by_seed(self):
+        plan = json.loads((self.root / "plan.json").read_text(encoding="utf-8"))
+        (self.root / "plan.json").write_text(json.dumps(plan | {"by_item": False, "first_seeds": 4, "max_seeds": 8, "test_seeds": 3}),
+                                             encoding="utf-8")
+        self.commit(.8, "真的更好")
+        self.commit(.8, "没有差别")
+        view = self.audit()
+        self.assertEqual([i["proof"]["proven"] for i in view["ideas"]], [True, False])
+        self.assertRegex("\n".join(as_lines(view)), r"真的更好\n   单独得到证实：\+0\.\d+（.+），\d 个种子")
+        self.assertIn("复验了 2 个提交，整体改进得到证实", view["conclusion"]["text"])
 
     def test_bad_ranges_are_explained(self):
         plan, _ = load_plan(self.root / "plan.json")

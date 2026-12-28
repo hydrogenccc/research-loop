@@ -57,12 +57,11 @@ def explore_lines(view):
     for item in view["ideas"]:
         gap = item.get("screen")
         change = "" if gap is None else "，初看没有变化" if gap == 0 else f"，初看{'改善' if gap > 0 else '变差'} {abs(gap):.4g}"
-        proof = "" if not item["proof"] else "，单独得到证实" if item["proof"]["proven"] else "，没有单独证实"
-        found = _found(item["proof"], item["cost"], before) if item["proof"] and item["proof"]["verdict"] else None
+        found = _found(item["proof"], item["cost"], before) if item["proof"] else None
         before = item.get("cost") or before
         name = f"{item['commit']} " if item["commit"] else ""
         lines.append(f"{item['index'] + 1}. {name}{item['idea']}\n   "
-                     + (found if view["audit"] and found else f"{item['outcome']}{change}{'，' + found if found else proof}"))
+                     + (found or "还没有复验" if view["audit"] else f"{item['outcome']}{change}{'，' + found if found else ''}"))
     if end:
         lines += ["", end["text"]]
         if view["audit"] and view["stuck"] and not view["model_calls"]:
@@ -80,11 +79,13 @@ def explore_lines(view):
 
 
 def _found(proof, cost, before):
-    """按题复验的结果：说法、差距、区间，以及费用变成上一版的几倍。"""
+    """复验的结果：说法、差距、区间，以及费用变成上一版的几倍。"""
+    said = proof["verdict"] or ("单独得到证实" if proof["proven"] else "没有单独证实")
     if not proof["looks"]:
-        return f"{proof['verdict']}：{(proof['error'] or '')[:200]}"
+        return f"{said}：{(proof['error'] or '')[:200]}"
     look = proof["looks"][-1]
-    text = f"{proof['verdict']}：{look['diff']:+.3f}（{look['low']:+.3f} 至 {look['high']:+.3f}），{look['items']} 道题"
+    count = f"{look['items']} 道题" if "items" in look else f"{look['seeds']} 个种子"
+    text = f"{said}：{look['diff']:+.3f}（{look['low']:+.3f} 至 {look['high']:+.3f}），{count}"
     if times := cost_change(cost, before):
         text += f"，费用是上一版的 {times:.2g} 倍"
     return text
