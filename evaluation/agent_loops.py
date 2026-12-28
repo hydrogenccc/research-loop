@@ -10,6 +10,7 @@
 
 import json
 import math
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -160,8 +161,17 @@ def gap(old, new):
     return center, center - half, center + half
 
 
+def settled(looks):
+    """(平均差距, 下限, 上限, 题数)。每次看到的区间同时成立，取它们的交集。"""
+    return looks[-1]["diff"], max(x["low"] for x in looks), min(x["high"] for x in looks), looks[-1]["items"]
+
+
 def points(found):
-    return "{:+.1f}（{:+.1f} 至 {:+.1f}）".format(*(100 * x for x in found))
+    return "{:+.1f}（{:+.1f} 至 {:+.1f}）".format(*(100 * x for x in found[:3]))
+
+
+def short(text):
+    return re.split("[，。；：]", text.replace("|", "/").replace("\n", " "))[0]
 
 
 def longer(old, new):
@@ -169,70 +179,80 @@ def longer(old, new):
     return len(new.splitlines()) - len(old.splitlines())
 
 
-def wrong(verdict, found):
-    return verdict == BETTER and found[0] <= 0 or verdict == WORSE and found[0] >= 0
+def read(task, rep):
+    """一组的结果，整理成表格和网页都能用的样子。差距都是 0 到 1 的小数。"""
+    r = json.loads((RUNS / f"{task}-{rep}.json").read_text(encoding="utf-8"))
+    truth, chain, last = r["truth"], r["chain"], len(r["chain"]) - 1
+    kept = [i for i in r["ideas"] if i["outcome"] == KEPT]
+    steps = [{"title": short(idea["idea"]), "idea": idea["idea"], "patch": idea["diff"], "dev": idea["screen"],
+              "verdict": proof["verdict"], "seen": settled(proof["looks"]) if proof["looks"] else None,
+              "real": gap(truth[i], truth[i + 1])}
+             for i, (idea, proof) in enumerate(zip(kept, r["audit"]["steps"], strict=True))]
+    cost = [1000 * price(PRICES, used) / len(truth[0]) for used in r["truth_used"]] if r["truth_used"] else None
+    out = {"name": TASKS[task]["title"] + (f" {rep}" if sum(t == task for t, _ in GROUPS) > 1 else ""), "steps": steps,
+           "dev": r["dev"], "real": [mean(t.values()) for t in truth[:last + 1]], "whole": gap(truth[0], truth[last]),
+           "lines": longer(chain[0], chain[-1]), "cost": cost and [cost[0], cost[last]], "lean": None}
+    if r["lean"]:
+        lean = r["audit"]["lean"]
+        out["lean"] = {"gone": lean["gone"], "by_model": lean["by_model"], "stuck": lean["stuck"], "real": mean(truth[-1].values()),
+                       "versus": gap(truth[last], truth[-1]), "lines": longer(chain[0], r["lean"]), "cost": cost and cost[-1]}
+    return out, r
 
 
 def table():
-    records = [json.loads((RUNS / f"{task}-{rep}.json").read_text(encoding="utf-8")) for task, rep in GROUPS]
-    main, lean, steps = [], [], []
-    count, mistakes, missed, claimed, real = dict.fromkeys((BETTER, WORSE, UNSURE, BROKEN), 0), 0, 0, [], []
-    for r in records:
-        name = f"{TASKS[r['task']]['title']} {r['rep']}"
-        if "truth" not in r:
-            main.append(f"| {name} | 0 | | | | |")
-            continue
-        truth, chain = r["truth"], r["chain"]
-        last = len(chain) - 1
-        found = [gap(a, b) for a, b in zip(truth[:last], truth[1:])]
-        said = [s["verdict"] for s in r["audit"]["steps"]]
-        bad = sum(map(wrong, said, found))
-        mistakes += bad
-        missed += sum(s == UNSURE and f[1] > 0 for s, f in zip(said, found))
-        for s in said:
-            count[s] += 1
-        whole = gap(truth[0], truth[last])
-        claimed.append(r["dev"][-1] - r["dev"][0])
-        real.append(whole[0])
-        main.append(f"| {name} | {last} | {100 * claimed[-1]:+.1f} | {points(whole)} | "
-                    + " / ".join(str(said.count(v)) for v in (BETTER, WORSE, UNSURE, BROKEN)) + f" | {bad} |")
-        for i, (step, f) in enumerate(zip(r["audit"]["steps"], found), 1):
-            idea = [x for x in r["ideas"] if x["outcome"] == KEPT][i - 1]
-            look = step["looks"][-1] if step["looks"] else None
-            text = idea["idea"].replace("|", "/").replace("\n", " ")
-            steps.append(f"| {name} | {text[:90]}{'…' if len(text) > 90 else ''} | {100 * idea['screen']:+.1f} | "
-                         f"{step['verdict']}{'' if look is None else '：' + points([look[k] for k in ('diff', 'low', 'high')])} | {points(f)} |")
-        scores = [mean(truth[i].values()) for i in (0, last)]
-        cost = [price(PRICES, u) / len(truth[0]) * 1000 for u in r["truth_used"]] if r["truth_used"] else None
-        if r["lean"]:
-            split = len(r["audit"]["lean"]["by_model"])
-            lean.append(f"| {name} | {last} → {last - len(r['audit']['lean']['gone'])}{f'（{split} 个由模型拆）' if split else ''} | {longer(chain[0], chain[-1]):+d} → {longer(chain[0], r['lean']):+d} | "
-                        f"{100 * scores[0]:.1f} / {100 * scores[1]:.1f} / {100 * mean(truth[-1].values()):.1f} | {points(gap(truth[last], truth[-1]))} | "
-                        + (f"{cost[0]:.2f} / {cost[last]:.2f} / {cost[-1]:.2f}" if cost else "不问模型") + " |")
-        else:
-            lean.append(f"| {name} | 没有精简版 | | {100 * scores[0]:.1f} / {100 * scores[1]:.1f} / | | "
-                        + (f"{cost[0]:.2f} / {cost[last]:.2f} /" if cost else "不问模型") + " |")
-    asking = sum(price(PRICES, r["proposing"] | {"cached": 0}) for r in records)
+    groups, records = zip(*(read(task, rep) for task, rep in GROUPS))
+    steps = [(g["name"], s) for g in groups for s in g["steps"]]
+    said = {v: [s for _, s in steps if s["verdict"] == v] for v in (BETTER, WORSE, UNSURE, BROKEN)}
+    wrong = [s for s in said[BETTER] if s["real"][0] <= 0] + [s for s in said[WORSE] if s["real"][0] >= 0]
+    missed = [s for s in said[UNSURE] if s["real"][1] > 0]
+
+    def total(found, name):
+        return 100 * sum(s["real"][0] if name == "real" else s["dev"] for s in found)
     lines = ["# 真实对照：AI 改出来的提交，有几个真有用", "",
              "由 `evaluation/agent_loops.py` 生成。做法和判据在开跑前[登记](AGENT_LOOPS_PLAN.md)，"
-             f"{len(records)} 组全部公布，每组的提交、每一版代码和逐题得分在 `agent_runs/`。", "",
-             f"DeepSeek 每组提 {IDEAS} 个想法，开发题上涨了就提交。之后用没见过的题逐个复验，再用另一批没用过的题核对。成绩和差距的单位都是百分点。", "",
-             "| 组 | 留下的提交 | 开发题上看起来涨了 | 核对题上实际涨了（95% 区间） | 复验：真有用 / 变差了 / 看不出 / 运行失败 | 标错 |",
-             "|---|---|---|---|---|---|", *main, "",
-             f"合计 {sum(count.values())} 个提交：{count[BETTER]} 个真有用，{count[WORSE]} 个变差了，{count[UNSURE]} 个看不出，"
-             f"{count[BROKEN]} 个运行失败；标错 {mistakes} 个。“看不出”的里面有 {missed} 个在核对题上其实有改进。"
-             f"平均每组看起来涨了 {100 * mean(claimed):.1f}，实际涨了 {100 * mean(real):.1f}。" if claimed else "", "",
-             "## 只留真有用的提交", "",
-             "| 组 | 提交数：全部 → 精简 | 多写的代码行 | 核对题成绩：原来 / 全部 / 精简 | 精简减全部（95% 区间） | 每千题费用（元）：原来 / 全部 / 精简 |",
-             "|---|---|---|---|---|---|", *lean, "",
-             "## 每个提交", "",
-             "| 组 | 提交说明（DeepSeek 写的） | 开发题 | 复验 | 核对题 |", "|---|---|---|---|---|", *steps, "",
-             f"花费按半价时段的单价算：答题 {sum(r['paid']['calls'] for r in records)} 次提问，{sum(r['paid']['yuan'] for r in records):.2f} 元；"
-             f"提想法和拆改动 {sum(r['proposing']['calls'] for r in records)} 次，约 {asking:.2f} 元。", ""]
-    said = TASK_FILES / "CONCLUSIONS.md"
-    text = "\n".join(lines) + ("\n" + said.read_text(encoding="utf-8") if said.exists() else "")
+             f"{len(groups)} 组全部公布，每组的提交、每一版代码和逐题得分在 `agent_runs/`。", "",
+             f"DeepSeek 每组提 {IDEAS} 个想法，开发题上涨了就提交。之后用没见过的题逐个复验，再用另一批没用过的题核对标得对不对。"
+             "成绩和差距的单位都是百分点。", "",
+             "| 组 | 留下的提交 | 开发题上看起来涨了 | 核对题上实际涨了（95% 区间） | 真有用 / 变差了 / 看不出 / 运行失败 | 标错 |",
+             "|---|---|---|---|---|---|"]
+    for g in groups:
+        found = [s["verdict"] for s in g["steps"]]
+        lines.append(f"| {g['name']} | {len(found)} | {100 * (g['dev'][-1] - g['dev'][0]):+.1f} | {points(g['whole'])} | "
+                     + " / ".join(str(found.count(v)) for v in said) + f" | {sum(s in wrong for s in g['steps'])} |")
+    lines += ["", "按标签合计，看开发题上的涨幅有多少是真的：", "",
+              "| 标签 | 提交数 | 开发题上合计涨了 | 核对题上合计涨了 |", "|---|---|---|---|"]
+    lines += [f"| {v} | {len(found)} | {total(found, 'dev'):+.1f} | {total(found, 'real'):+.1f} |" for v, found in said.items() if found]
+    lines += ["", f"标错 {len(wrong)} 个。“看不出”的 {len(said[UNSURE])} 个里，有 {len(missed)} 个在核对题上其实有改进（95% 区间整个大于 0）。", "",
+              "## 只留真有用的提交", "",
+              "| 组 | 提交数：全部 → 精简 | 多写的代码行：全部 → 精简 | 核对题成绩：原来 / 全部 / 精简 | 精简减全部（95% 区间） | 每千题费用（元）：原来 / 全部 / 精简 |",
+              "|---|---|---|---|---|---|"]
+    for g in groups:
+        lean, count, before, after = g["lean"], len(g["steps"]), 100 * g["real"][0], 100 * g["real"][-1]
+        if not lean:
+            lines.append(f"| {g['name']} | {count}，都要留下 | {g['lines']:+d} | {before:.1f} / {after:.1f} | | "
+                         + (" / ".join(f"{c:.2f}" for c in g["cost"]) if g["cost"] else "不问模型") + " |")
+            continue
+        split = f"（{len(lean['by_model'])} 个由模型拆）" if lean["by_model"] else ""
+        lines.append(f"| {g['name']} | {count} → {count - len(lean['gone'])}{split} | {g['lines']:+d} → {lean['lines']:+d} | "
+                     f"{before:.1f} / {after:.1f} / {100 * lean['real']:.1f} | {points(lean['versus'])} | "
+                     + (" / ".join(f"{c:.2f}" for c in (*g["cost"], lean["cost"])) if g["cost"] else "不问模型") + " |")
+    lines += ["", "## 每个提交", "", "| 组 | 改了什么（DeepSeek 写的） | 开发题 | 复验 | 核对题 |", "|---|---|---|---|---|"]
+    lines += [f"| {name} | {s['title']} | {100 * s['dev']:+.1f} | {s['verdict']}{'：' + points(s['seen']) if s['seen'] else ''} | {points(s['real'])} |"
+              for name, s in steps]
+    asked, spent = sum(r["paid"]["calls"] for r in records), sum(r["paid"]["yuan"] for r in records)
+    proposed = {k: sum(r["proposing"][k] for r in records) for k in ("calls", "input", "output")}
+    lines += ["", f"花费按半价时段的单价算：答题 {asked} 次提问，{spent:.2f} 元；"
+              f"提想法和拆改动 {proposed['calls']} 次，约 {price(PRICES, proposed | {'cached': 0}):.2f} 元。", ""]
+    notes = TASK_FILES / "CONCLUSIONS.md"
+    text = "\n".join(lines) + ("\n" + notes.read_text(encoding="utf-8") if notes.exists() else "")
     (HERE / "AGENT_LOOPS.md").write_text(text, encoding="utf-8")
     print(text)
+    # 介绍页里可以点开看的就是这份数据
+    page, data = HERE.parent / "docs" / "index.html", json.dumps(groups, ensure_ascii=False, separators=(",", ":"),
+                                                                 default=str).replace("</", "<\\/")
+    html = page.read_text(encoding="utf-8")
+    start = html.index(">", html.index('<script type="application/json"')) + 1
+    page.write_text(html[:start] + data + html[html.index("</script>", start):], encoding="utf-8")
 
 
 if __name__ == "__main__":

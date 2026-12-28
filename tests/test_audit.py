@@ -47,6 +47,12 @@ questions = json.load(open(sys.argv[1] + "/x.json"))
 got = {{q: int(random.Random(q).random() < .4 + .3 * A - .25 * C) for q in questions}}
 json.dump(got, open(sys.argv[2] + "/y.json", "w"))
 """
+FOLDER = """import json, pathlib, random, sys
+file = pathlib.Path("提示词/level.txt")
+level = float(file.read_text()) if file.exists() else .4
+questions = json.load(open(sys.argv[1] + "/x.json"))
+json.dump({q: int(random.Random(q).random() < level) for q in questions}, open(sys.argv[2] + "/y.json", "w"))
+"""
 # 两个开关挨着写，改了一个就没法单独去掉另一个。
 TANGLED = PARTS.replace("\n\n\nB", "\nB")
 
@@ -139,6 +145,30 @@ class AuditTest(unittest.TestCase):
         self.assertTrue(tested and min(tested) >= 8)
         self.assertIn("精简版去掉了第 1、3 个提交", view["conclusion"]["text"])
 
+    def test_commits_may_add_and_delete_files_in_a_folder(self):
+        plan = json.loads((self.root / "plan.json").read_text(encoding="utf-8"))
+        (self.root / "plan.json").write_text(json.dumps(plan | {"editable": ["agent.py", "提示词"]}), encoding="utf-8")
+        folder = self.root / "提示词"
+        folder.mkdir()
+        (self.root / "agent.py").write_text(FOLDER, encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-qm", "改成从文件夹里读")
+        self.git("branch", "-f", "start")
+        (folder / "level.txt").write_text(".7\n", encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-qm", "新建有用的文件")
+        (folder / "note.txt").write_text("没人读它\n", encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-qm", "新建没用的文件")
+        (folder / "level.txt").unlink()
+        self.git("commit", "-qam", "删掉有用的文件")
+        view = self.audit()
+        self.assertEqual([i["proof"]["verdict"] for i in view["ideas"]], [BETTER, UNSURE, WORSE])
+        self.assertEqual((view["lean"]["gone"], view["stuck"]), ([2, 3], []))
+        self.git("switch", "-q", "--detach", "start")
+        subprocess.run(["git", "-C", self.root, "apply"], input=view["lean"]["diff"], check=True, text=True)
+        self.assertEqual([p.name for p in folder.iterdir()], ["level.txt"])  # 补丁能直接用，也只带上有用的文件
+
     def test_model_may_split_tangled_commits_only_when_allowed(self):
         self.parts("整理代码", TANGLED)
         self.git("branch", "-f", "start")
@@ -200,16 +230,21 @@ class AuditTest(unittest.TestCase):
 
     def test_bad_ranges_are_explained(self):
         plan, _ = load_plan(self.root / "plan.json")
-        for span, message in (("start..main", "没有提交改过"), ("没有这个..main", "Git 出错"), ("--all..main", "提交范围要写成")):
+        nothing = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # Git 里空文件夹的固定编号
+        self.git("branch", "empty", self.git("commit-tree", nothing, "-m", "什么都没有").strip())
+        for span, message in (("start..main", "没有提交改过"), ("没有这个..main", "Git 出错"), ("--all..main", "提交范围要写成"),
+                              ("empty..main", "起点要选改动之前")):
             with self.subTest(span), self.assertRaisesRegex(StudyError, message):
                 read_commits(plan, span)
 
     def test_command_line(self):
+        (self.root / "tools.py").write_text("x = 1\n", encoding="utf-8")
         self.commit(.75, "真的更好")
         args = Namespace(command="audit", plan=self.root / "plan.json", span="start..", no_isolation=False, untangle=False)
         with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
             self.assertEqual(handle(args, self.journal), 0, err.getvalue())
         self.assertIn("逐个复验 1 个提交", out.getvalue())
+        self.assertIn("还改了 tools.py，不在 editable 里", out.getvalue())
         self.assertRegex(out.getvalue(), r"1\. [0-9a-f]{7,} 真的更好\n   真有用：\+0\.\d+")
 
 

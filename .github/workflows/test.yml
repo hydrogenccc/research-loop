@@ -7,6 +7,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # 复验提交要用到完整的历史和 audit-demo 分支
       - uses: astral-sh/setup-uv@v6
       # Ubuntu 默认不让普通用户建隔离环境，打开后才能真的测到隔离
       - run: sudo apt-get install -y bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -17,5 +19,11 @@ jobs:
       - run: uv run --locked python evaluation/stopping.py
       - run: uv run --locked python evaluation/explore_sim.py
       - run: uv run --locked python evaluation/item_sim.py
+      # 复验 audit-demo 分支里 DeepSeek 写的提交，结果写进这次运行的摘要
+      - run: |
+          set -o pipefail
+          uv run --locked research-loop audit examples/audit_demo/plan.json origin/main..origin/audit-demo | tee result.txt
+          { echo '```'; cat result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          grep -q "2 个真有用，3 个看不出" result.txt && rm result.txt
       # 评测结果变了却没有更新文件时失败
       - run: git diff --exit-code evaluation

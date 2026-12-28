@@ -59,6 +59,22 @@ def _inside(folder, name):
     return path
 
 
+def _editable(folder, names):
+    """允许修改的文件现在的内容。写成文件夹时，里面的文本文件都算。"""
+    found = {}
+    for name in names:
+        path = (folder / name).resolve()
+        inside = sorted(path.rglob("*")) if path.is_dir() and path != folder and path.is_relative_to(folder) else [_inside(folder, name)]
+        for file in inside:
+            place = file.relative_to(folder)
+            if file.is_file() and not any(part.startswith(".") or part == "__pycache__" for part in place.parts):
+                try:
+                    found[place.as_posix()] = file.read_text(encoding="utf-8")
+                except UnicodeDecodeError as error:
+                    raise StudyError(f"{place} 不是文本文件，不能放在 editable 里") from error
+    return found
+
+
 def load_plan(path):
     path = Path(path).resolve()
     try:
@@ -103,7 +119,8 @@ def load_plan(path):
         raise StudyError("max_seeds 不能小于 first_seeds，也不能超过 10000")
     # 打分和准备数据的文件锁定：中途被改过就停下，不能换了题目接着跑。
     locked = {part for name in ("prepare", "score") for part in plan[name] if (folder / part).is_file()}
-    overlap = locked & set(plan["editable"])
+    files = _editable(folder, plan["editable"])
+    overlap = locked & set(files)
     if overlap:
         raise StudyError(f"{'、'.join(sorted(overlap))} 负责出题或打分，不能让智能体修改")
     if not locked:
@@ -111,7 +128,7 @@ def load_plan(path):
     plan["locked"] = {name: _digest(_inside(folder, name).read_bytes())
                       for name in sorted(locked | set(plan["readable"]))}
     plan["folder"] = str(folder)
-    return plan, {name: _inside(folder, name).read_text(encoding="utf-8") for name in plan["editable"]}
+    return plan, files
 
 
 def _check_model(model):
@@ -223,13 +240,13 @@ def _items(items, value, metric):
 
 # ---------- 提想法 ----------
 
-def check_proposal(answer, editable):
+def check_proposal(answer, allowed):
     if not isinstance(answer.get("idea"), str) or not answer["idea"].strip():
         raise ValueError("缺少 idea")
     files = answer.get("files")
     if not isinstance(files, dict) or not files or not all(isinstance(v, str) and v.strip() for v in files.values()):
         raise ValueError("files 要写成 {文件名: 完整内容}")
-    outside = set(files) - set(editable)
+    outside = set(files) - set(allowed)
     if outside:
         raise ValueError(f"不能修改 {'、'.join(sorted(outside))}")
     for name, text in files.items():
@@ -273,7 +290,7 @@ def _prompt(plan, files, history, broken, in_folder=False):
 def deepseek_propose(plan, files, history, broken, on_call):
     from research_loop.model import ask
 
-    answer = ask(_prompt(plan, files, history, broken), validate=lambda a: check_proposal(a, plan["editable"]),
+    answer = ask(_prompt(plan, files, history, broken), validate=lambda a: check_proposal(a, files),
                  max_tokens=8000, on_call=on_call, temperature=1.0)
     return {"idea": answer["idea"].strip(), "files": answer["files"]}
 
@@ -310,7 +327,7 @@ def agent_propose(plan, files, history, broken, on_call):
                 answer["files"] = changed or answer.get("files")
                 if not answer["files"]:
                     raise ValueError(f"{'、'.join(files)} 没有任何改动")
-            check_proposal(answer, plan["editable"])
+            check_proposal(answer, files)
             return {"idea": answer["idea"].replace("\n", "").strip(), "files": answer["files"]}
         except subprocess.TimeoutExpired as error:
             outcome = "超时"
@@ -538,26 +555,52 @@ def _replay(lab, original, commits):
     return chain
 
 
+def _git(plan, *args):
+    done = subprocess.run(["git", "-C", plan["folder"], *args], capture_output=True)
+    if done.returncode:
+        raise StudyError(f"Git 出错：{done.stderr.decode(errors='replace').strip()[-300:]}")
+    return done.stdout
+
+
+def _ends(span):
+    first, _, last = span.partition("..")
+    if not first or span.startswith("-") or last.startswith((".", "-")):
+        raise StudyError("提交范围要写成 起点..终点，例如 main..HEAD。起点是改动之前的那个提交")
+    return first, last or "HEAD"
+
+
+def left_out(plan, span):
+    """提交里也改过、但不在 editable 里的文件。它们一律用现在文件夹里的，不算进来。"""
+    names = _git(plan, "diff", "--name-only", "--relative", "-z", *_ends(span)).decode(errors="replace").split("\0")
+    ours = [name.strip("/") for name in plan["editable"]]
+    return [n for n in names if n and not any(n == one or n.startswith(one + "/") for one in ours)]
+
+
 def read_commits(plan, span):
     """取出 span（如 main..agent）里改过 editable 的提交，返回 (起点的文件, 每个提交)。
 
-    只有 editable 按提交取。出题、打分和其他文件一律用现在文件夹里的，所以提交里改了打分程序也没有用。
+    只有 editable 按提交取，包括新建和删掉的。出题、打分和其他文件一律用现在文件夹里的，所以提交里改了打分程序也没有用。
     """
-    def git(*args):
-        done = subprocess.run(["git", "-C", plan["folder"], *args], capture_output=True, text=True)
-        if done.returncode:
-            raise StudyError(f"Git 出错：{done.stderr.strip()[-300:]}")
-        return done.stdout
+    first, last = _ends(span)
+    paths, texts = [f"./{name}" for name in plan["editable"]], {}
 
     def files(commit):
-        return {name: git("show", f"{commit}:./{name}") for name in plan["editable"]}
+        out = {}
+        for line in filter(None, _git(plan, "ls-tree", "-r", "-z", commit, "--", *paths).decode().split("\0")):
+            about, name = line.split("\t", 1)
+            mode, _, blob = about.split()
+            if mode.startswith("100"):  # 只要普通文件，不跟着链接走
+                try:
+                    texts[blob] = texts.get(blob) or _git(plan, "cat-file", "blob", blob).decode()
+                except UnicodeDecodeError as error:
+                    raise StudyError(f"{commit} 里的 {name} 不是文本文件，不能放在 editable 里") from error
+                out[name] = texts[blob]
+        return out
 
-    first, dots, last = span.partition("..")
-    if not first or span.startswith("-") or last.startswith((".", "-")):
-        raise StudyError("提交范围要写成 起点..终点，例如 main..HEAD。起点是改动之前的那个提交")
-    log = git("log", "--reverse", "--first-parent", "--format=%h%x00%s", f"{first}..{last or 'HEAD'}", "--",
-              *(f"./{name}" for name in plan["editable"]))
+    log = _git(plan, "log", "--reverse", "--first-parent", "--format=%h%x00%s", f"{first}..{last}", "--", *paths).decode(errors="replace")
     before = original = files(first)
+    if not original:
+        raise StudyError(f"{first} 里没有 {'、'.join(plan['editable'])}。起点要选改动之前、能运行的那个提交")
     commits = []
     for line in log.splitlines():
         name, _, title = line.partition("\0")
@@ -588,7 +631,7 @@ def _try(lab, propose, index, best, tried, history):
             try:
                 notes = lab.notes(best)
                 answer = propose(plan | {"notes": notes} if notes else plan, best, history, broken, calls.append)
-                check_proposal(answer, plan["editable"])
+                check_proposal(answer, best)
             except ValueError as problem:  # 格式一直不对只算这个想法作废，断网等故障要停下
                 if plan.get("agent") and index == 0:  # 多半是没登录、没设密钥，别等到早上才发现一整晚都跑空了
                     raise StudyError(f"第一个想法就没有按要求交回来，先检查智能体能不能单独运行，再用 resume 接着跑。{problem}") from problem
@@ -709,10 +752,17 @@ def _undo(files, new, old):
     out = dict(files)
     with TemporaryDirectory() as directory:
         paths = [Path(directory, name) for name in ("now", "new", "old")]
-        for name in files:
-            if new[name] == old[name]:
+        for name in new.keys() | old.keys():
+            versions = files.get(name), new.get(name), old.get(name)
+            if versions[1] == versions[2]:
                 continue
-            for path, text in zip(paths, (files[name], new[name], old[name])):
+            if None in versions:  # 这一步新建或删掉了整个文件：后来没再动过，才能直接还原
+                if versions[0] != versions[1]:
+                    return None
+                out.pop(name, None)
+                out |= {name: old[name]} if name in old else {}
+                continue
+            for path, text in zip(paths, versions):
                 path.write_text(text, encoding="utf-8")
             done = subprocess.run(["git", "merge-file", "-p", *paths], capture_output=True, text=True)
             if done.returncode:
@@ -739,7 +789,7 @@ def _untangle(lab, chain, files, drop, keep, propose):
             calls, error = [], None
             try:
                 answer = propose(plan, files, [], broken, calls.append)
-                check_proposal(answer, plan["editable"])
+                check_proposal(answer, files)
             except ValueError as problem:
                 answer, error = {"idea": "", "files": {}}, str(problem)
             made = {name: text if text.endswith("\n") else text + "\n" for name, text in answer["files"].items()}
@@ -894,10 +944,10 @@ def _conclusion(records):
 def diff_text(old, new):
     """可以直接用 git apply 的改动。"""
     out = []
-    for name in sorted(old):
-        if old[name] != new[name]:
-            for line in difflib.unified_diff(old[name].splitlines(True), new[name].splitlines(True),
-                                             f"a/{name}", f"b/{name}"):
+    for name in sorted(old.keys() | new.keys()):
+        if old.get(name) != new.get(name):
+            for line in difflib.unified_diff(old.get(name, "").splitlines(True), new.get(name, "").splitlines(True),
+                                             f"a/{name}" if name in old else "/dev/null", f"b/{name}" if name in new else "/dev/null"):
                 out.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
     return "".join(out)
 
@@ -913,7 +963,7 @@ def overview(journal, study_id):
         c = r["content"]
         if c.get("kind") == "idea":
             calls += c["calls"]
-            files = best | c["files"]
+            files = c["files"] if c.get("commit") else best | c["files"]  # 提交里是全部文件，想法里只有改过的
             ideas[c["index"]] = {"index": c["index"], "idea": c["idea"], "commit": c.get("commit"), "repaired": c["attempt"] > 1,
                                  "diff": diff_text(best, files), "files": files, "outcome": "进行中", "proof": None}
         elif c.get("kind") == "verdict":

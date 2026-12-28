@@ -154,7 +154,10 @@ def handle(args, journal):
             who = f"你指定的智能体（{' '.join(agent)[:60]}…）" if agent else "DeepSeek"
             if args.command == "audit":
                 files, commits = exploring.read_commits(plan, args.span)
-                tell(f"逐个复验 {len(commits)} 个提交。只取其中的 {'、'.join(files)}，出题和打分一律用现在的文件。你的仓库不会被改动。"
+                if others := exploring.left_out(plan, args.span):
+                    more = f" 等 {len(others)} 个文件" if len(others) > 5 else ""
+                    tell(f"注意：这些提交还改了 {'、'.join(others[:5])}{more}，不在 editable 里，不算进来，一律用现在的版本。")
+                tell(f"逐个复验 {len(commits)} 个提交。只取其中的 {'、'.join(plan['editable'])}。你的仓库不会被改动。"
                      + (f"遇到拆不开的提交，会把代码发给{who}。" if args.untangle else ""))
                 study = exploring.explore(journal, plan, files, isolated=not args.no_isolation, tell=tell, commits=commits,
                                           untangle=args.untangle)
