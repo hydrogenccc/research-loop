@@ -1,16 +1,22 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "research-loop-lab"
+name = "research-loop"
 version = "0.1.0"
 description = "Let coding agents improve training code, and report only what survives retesting"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "python-dotenv>=1.2.4",
 ]
+
+[project.urls]
+Homepage = "https://hydrogenccc.github.io/research-loop/"
+Repository = "https://github.com/hydrogenccc/research-loop"
 
 [project.scripts]
 research-loop = "research_loop.cli:main"

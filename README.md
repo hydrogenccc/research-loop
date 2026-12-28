@@ -1,4 +1,4 @@
-# Research Loop Lab
+# Research Loop
 
 **让智能体整夜改代码、跑实验，早上只交给你经得起复验的改进。**
 
@@ -17,13 +17,14 @@
 
 ![工作台里的一次探索](docs/desk.png)
 
-图里是一次真实运行：开源编码智能体 Aider 改客服意图识别的代码，10 个想法先留下 5 个，换新种子后单独证实 4 个。没证实的那个多写了 25 行代码。[一页介绍](docs/intro.html)可以逐步回放，下载后用浏览器打开。
+图里是一次真实运行：开源编码智能体 Aider 改客服意图识别的代码，10 个想法先留下 5 个，换新种子后单独证实 4 个。没证实的那个多写了 25 行代码。[一页介绍](https://hydrogenccc.github.io/research-loop/)可以逐步回放。
 
 对照的完整结果：[意图识别和检索](evaluation/EXPLORE_AGENT.md)、[更早的两轮](evaluation/EXPLORE_HOLDOUT.md)（[第一轮](evaluation/EXPLORE_REAL.md)）、[模拟](evaluation/EXPLORE_SIM.md)。
 
-需要 Python 3.11 以上和 [uv](https://docs.astral.sh/uv/)，在仓库根目录运行：
+需要 Python 3.11 以上和 [uv](https://docs.astral.sh/uv/)：
 
 ```bash
+git clone https://github.com/hydrogenccc/research-loop.git && cd research-loop
 uv sync --locked --extra demo
 uv run --locked research-loop run examples/study_demo/plan.json   # 比较两种方法，不用模型，约一秒
 uv run --locked research-loop-desk                                # 在页面里看过程、确认结论
@@ -46,7 +47,7 @@ uv run --locked --extra demo research-loop explore examples/explore_demo/plan.js
 4. **打开封存的测试集**：只开一次，没通过就建议不采用。
 5. **等你决定**：你的文件不会被改动，用 `research-loop diff <编号>` 取出补丁，编号写前几位就行。不想带上末尾没证实的改动，就加 `--proven`。
 
-**换成你自己的代码**：把它装进你平时训练用的 Python 环境（`uv pip install <这个仓库的路径>`），照着[示例](examples/explore_demo)写一份 `plan.json`，指明允许修改哪些文件，再给三条命令：
+**换成你自己的代码**：把它装进你平时训练用的 Python 环境（`uv pip install git+https://github.com/hydrogenccc/research-loop`），照着[示例](examples/explore_demo)写一份 `plan.json`，指明允许修改哪些文件，再给三条命令：
 
 | 命令 | 做什么 | 谁写 |
 |---|---|---|
@@ -170,3 +171,7 @@ uv run --locked python evaluation/writing_eval.py   # 需要 DeepSeek，收费
 [埋入问题的评测](evaluation/RESULTS.md)用真实训练的分数加人为埋入的问题，共 30 个案例。它说明规则按设计工作，不代表在真实项目里的检出率。数据泄漏、预算不公平、悄悄删掉种子这三个案例都没查出来。用 `evaluation/build_cases.py` 可以重新生成案例。
 
 写结论的评测用真实模型写了 30 份（结果是模拟的），逐稿记录在 `evaluation/writing_runs.json`。常见的错是漏写失败的运行，改稿后都补上了。样本很小，只能说明核对有用，不能说明模型写得有多准。
+
+## 许可证
+
+代码用 [MIT 许可证](LICENSE)。示例数据 `questions.csv` 来自 [Banking77](https://github.com/PolyAI-LDN/task-specific-datasets)，作者 PolyAI，许可证是 CC BY 4.0。

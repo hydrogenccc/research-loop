@@ -1,1 +1,1 @@
-"""Research Loop Lab application."""
+"""Research Loop application."""

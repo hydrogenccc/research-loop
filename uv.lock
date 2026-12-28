@@ -789,7 +789,7 @@ wheels = [
 ]
 
 [[package]]
-name = "research-loop-lab"
+name = "research-loop"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
