@@ -119,6 +119,7 @@ def load_plan(path):
         raise StudyError("max_seeds 不能小于 first_seeds，也不能超过 10000")
     # 打分和准备数据的文件锁定：中途被改过就停下，不能换了题目接着跑。
     locked = {part for name in ("prepare", "score") for part in plan[name] if (folder / part).is_file()}
+    plan["editable"] = [Path(name).as_posix() for name in plan["editable"]]
     files = _editable(folder, plan["editable"])
     overlap = locked & set(files)
     if overlap:
@@ -572,8 +573,7 @@ def _ends(span):
 def left_out(plan, span):
     """提交里也改过、但不在 editable 里的文件。它们一律用现在文件夹里的，不算进来。"""
     names = _git(plan, "diff", "--name-only", "--relative", "-z", *_ends(span)).decode(errors="replace").split("\0")
-    ours = [name.strip("/") for name in plan["editable"]]
-    return [n for n in names if n and not any(n == one or n.startswith(one + "/") for one in ours)]
+    return [n for n in names if n and not any(n == one or n.startswith(one + "/") for one in plan["editable"])]
 
 
 def read_commits(plan, span):

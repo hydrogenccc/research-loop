@@ -7,6 +7,7 @@ uv run --locked python evaluation/item_sim.py
 import math
 import random
 import re
+from collections import Counter
 from hashlib import blake2b
 from pathlib import Path
 from statistics import NormalDist
@@ -141,6 +142,22 @@ def early(gain, streams=250, most=480, alpha=.05 / 7):
     return [(found / streams, asked / streams) for found, asked in (full, short)]
 
 
+def needed(gain, streams=100, most=6000, alpha=.05 / 7):
+    """不提前停，要多少道题才能认出这么大的提升。返回 (一半的时候够, 八成的时候够)。"""
+    stops = []
+    for s in range(streams):
+        rng, count = random.Random(f"needed|{gain}|{s}"), Counter()
+        while count.total() < most:
+            for _ in range(80):
+                u = rng.random()
+                count[1 if u < .08 + gain / 2 else -1 if u < .16 else 0] += 1
+            if bounds(count, alpha)[1] > 0:
+                break
+        stops.append(count.total())
+    stops.sort()
+    return stops[streams // 2], stops[streams * 8 // 10]
+
+
 def table():
     lines = ["# 模拟：智能体改智能体，哪些改动真有用", "",
              f"由 `evaluation/item_sim.py` 生成。每次提 {IDEAS} 个想法，用同样的 50 道开发题各跑一次，涨了就留；"
@@ -179,6 +196,9 @@ def table():
               "| 实际提升 | 做满：认出来 / 平均答题 | 提前停：认出来 / 平均答题 |", "|---|---|---|"]
     for gain in (0, .05, .08, .12):
         lines.append(f"| {100 * gain:.0f} 个百分点 | " + " | ".join(f"{a:.0%} / {n:.0f}" for a, n in early(gain)) + " |")
+    lines += ["", "## 要出多少道题", "", "同样的条件，不提前停：", "",
+              "| 想认出的提升 | 一半的时候够 | 八成的时候够 |", "|---|---|---|"]
+    lines += [f"| {100 * gain:.0f} 个百分点 | {a} 道 | {b} 道 |" for gain in (.03, .05, .08, .12) for a, b in [needed(gain)]]
     lines.append("")
     return "\n".join(lines)
 

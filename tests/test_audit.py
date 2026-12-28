@@ -147,7 +147,7 @@ class AuditTest(unittest.TestCase):
 
     def test_commits_may_add_and_delete_files_in_a_folder(self):
         plan = json.loads((self.root / "plan.json").read_text(encoding="utf-8"))
-        (self.root / "plan.json").write_text(json.dumps(plan | {"editable": ["agent.py", "提示词"]}), encoding="utf-8")
+        (self.root / "plan.json").write_text(json.dumps(plan | {"editable": ["./agent.py", "提示词/"]}), encoding="utf-8")
         folder = self.root / "提示词"
         folder.mkdir()
         (self.root / "agent.py").write_text(FOLDER, encoding="utf-8")
