@@ -647,10 +647,11 @@ def _confirm(lab, chain):
     return whole
 
 
-def _watch(lab, versions, pairs, batches):
+def _watch(lab, versions, pairs, batches, full=()):
     """每版代码答同样的没见过的题，一批一批地加，直到每个比较都有结论，或者题用完。
 
     pairs 是 {名字: (旧版, 新版)}，平分 ERROR_RATE，所以这些结论同时成立的把握是 95%，随时看、随时停都一样。
+    full 里的比较要看差多少，不只是分好坏，所以总是做完所有题。
     """
     alpha, sign = ERROR_RATE / len(pairs), -1 if lab.plan["lower_is_better"] else 1
     found = {name: {"verdict": None, "looks": [], "error": None} for name in pairs}
@@ -673,10 +674,15 @@ def _watch(lab, versions, pairs, batches):
                     raise StudyError("两版代码在同一批里答的题不一样，不能比较。同一个种子必须出同样的题")
                 gaps[name] += [round(sign * (a[item] - b[item]), 9) for item in b]
                 diff, low, high = bounds(gaps[name], alpha)
+                if one["looks"]:  # 每次看到的区间同时成立，所以取交集，只会越来越窄
+                    was = one["looks"][-1]
+                    if max(low, was["low"]) <= min(high, was["high"]):
+                        low, high = max(low, was["low"]), min(high, was["high"])
                 one["looks"].append({"items": len(gaps[name]), "diff": diff, "low": low, "high": high,
                                      "level": round(100 - 100 * alpha, 3)})
-                verdict = BETTER if low > 0 else WORSE if high < 0 else UNSURE if count == most or (
-                    count >= 3 and hopeless(gaps[name], alpha, len(gaps[name]) / count * most)) else None
+                early = name not in full and count >= 3 and hopeless(gaps[name], alpha, len(gaps[name]) / count * most)
+                verdict = (None if name in full and count < most else
+                           BETTER if low > 0 else WORSE if high < 0 else UNSURE if early or count == most else None)
             # 有了结论还接着更新：别的比较还在加题，白得的结果能让区间更窄。
             one["verdict"] = one["verdict"] or verdict
     return {name: {"kind": "proof", "proven": one["verdict"] == BETTER} | one for name, one in found.items()}
@@ -778,7 +784,7 @@ def _lean(lab, chain, propose):
     if "proof-lean" not in lab.kept or "proof-lean-all" not in lab.kept:
         first = plan["test_seeds"]
         found = _watch(lab, [chain[0], chain[-1], made["files"]], {"lean": (0, 2), "lean-all": (1, 2)},
-                       range(first, first + plan["lean_seeds"]))
+                       range(first, first + plan["lean_seeds"]), full=("lean-all",))
         for name, one in found.items():
             lab.once(Stage.ANALYSIS, f"proof-{name}", lambda: one)
     lab.tell(f"精简版去掉了第 {'、'.join(map(str, made['gone']))} 个{lab.unit}，和原来的比：{lab.kept['proof-lean']['verdict']}")
@@ -809,11 +815,14 @@ def _report(lab, chain):
             f"优势 {look['diff']:+.4g}，区间 {look['low']:+.4g} 至 {look['high']:+.4g}，{said}。" + (each if verdicts else "")
             + "这些结论同时成立的把握是 95%。")
     if checked and checked["looks"]:
-        a, b = checked["looks"][-1], lab.kept["proof-lean-all"]["looks"][-1]
-        text += (f"\n精简版去掉了第 {'、'.join(map(str, lean['gone']))} 个{unit}。换 {a['items']} 道新题再验：比原来 {a['diff']:+.4g}"
+        versus = lab.kept["proof-lean-all"]
+        a, b = checked["looks"][-1], versus["looks"][-1]
+        text += (f"\n精简版去掉了第 {'、'.join(map(str, lean['gone']))} 个{unit}。换 {b['items']} 道新题再验：比原来 {a['diff']:+.4g}"
                  f"（{a['low']:+.4g} 至 {a['high']:+.4g}），比全部留下 {b['diff']:+.4g}（{b['low']:+.4g} 至 {b['high']:+.4g}）。")
         if lean["by_model"]:
             text += f"第 {'、'.join(map(str, lean['by_model']))} 个和别的改动缠在一起，是让模型拆开的。"
+        if versus["verdict"] == WORSE:
+            text += "精简版明显不如全部留下，说明去掉的里面有真有用的，建议全部留下。"
     if lean and lean["stuck"]:
         text += f"第 {'、'.join(map(str, lean['stuck']))} 个{unit}和别的改动缠在一起，没法自动去掉。"
     if not commits and not held:

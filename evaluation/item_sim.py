@@ -88,7 +88,10 @@ def one(rep, useful):
             sizes.append(len(c["row"]["items"]))
     gains = [truth(b) - truth(a) for a, b in zip(chain, chain[1:])]
     said = [proofs[str(i)]["verdict"] for i in range(1, len(chain))]
+    seen = [(proofs[name]["looks"][-1], gain) for name, gain in
+            [("all", truth(chain[-1]) - START), *((str(i), g) for i, g in enumerate(gains, 1))]] if gains else []
     return {"kept": len(gains), "good": sum(g > NONE for g in gains), "bad": sum(g < -NONE for g in gains),
+            "missed": any(not look["low"] <= gain <= look["high"] for look, gain in seen),
             "claimed": claimed, "real": truth(chain[-1]) - START,
             "better": said.count(BETTER), "worse": said.count(WORSE), "unsure": said.count(UNSURE),
             "wrong": sum(s == BETTER and g <= NONE or s == WORSE and g >= -NONE for s, g in zip(said, gains)),
@@ -159,6 +162,7 @@ def table():
     each("复验标为真有用 / 变差了 / 看不出", lambda r: " / ".join(f"{total(r, k) / REPEATS:.1f}" for k in ("better", "worse", "unsure")))
     each("标错的（全部标签里）", lambda r: f"{total(r, 'wrong')} / {total(r, 'better') + total(r, 'worse')}")
     each("至少标错一个的次数", lambda r: f"{sum(x['wrong'] > 0 for x in r) / REPEATS:.1%}")
+    each("有任何一个区间没包住实际差距的次数", lambda r: f"{total(r, 'missed') / REPEATS:.1%}")
     each("提升 8 个百分点以上的改动，认出来的比例", lambda r: f"{total(r, 'big_found') / total(r, 'big'):.0%}" if total(r, "big") else "没有")
     each("做出精简版的次数", lambda r: f"{sum(x['lean'] is not None for x in r) / REPEATS:.0%}")
     each("精简版实际涨了 / 同一批全部留下时实际涨了", lambda r: (lambda x: " / ".join(
