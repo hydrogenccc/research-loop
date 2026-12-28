@@ -1,4 +1,4 @@
-"""研究流程的命令：run、explore、resume、studies、report、diff、decide。"""
+"""研究流程的命令：run、explore、audit、resume、studies、report、diff、decide。"""
 
 from __future__ import annotations
 
@@ -8,9 +8,10 @@ from pathlib import Path
 
 from research_loop import explore as exploring
 from research_loop.explore import any_decide, any_overview, list_studies
+from research_loop.gate import key_for
 from research_loop.study import StudyError, deepseek_write, load_plan, run, schedule
 
-COMMANDS = ("run", "explore", "resume", "studies", "report", "diff", "decide")
+COMMANDS = ("run", "explore", "audit", "resume", "studies", "report", "diff", "decide")
 
 
 def add_commands(commands):
@@ -18,8 +19,12 @@ def add_commands(commands):
     start.add_argument("plan", type=Path)
     search = commands.add_parser("explore", help="让模型反复改代码找改进，只汇报经得起复验的")
     search.add_argument("plan", type=Path)
-    search.add_argument("--no-isolation", action="store_true",
-                        help="不隔离，直接运行模型写的代码。它能读写你的文件，只在一次性的机器上使用")
+    checkup = commands.add_parser("audit", help="把 Git 里已有的提交逐个复验，标出哪些真的有用")
+    checkup.add_argument("plan", type=Path)
+    checkup.add_argument("span", metavar="起点..终点", help="例如 main..HEAD。起点是改动之前的那个提交")
+    for parser in (search, checkup):
+        parser.add_argument("--no-isolation", action="store_true",
+                            help="不隔离，直接运行模型写的代码。它能读写你的文件，只在一次性的机器上使用")
     again = commands.add_parser("resume", help="接着跑中断的研究，已有的运行不重跑")
     again.add_argument("study")
     for parser in (start, again):
@@ -28,7 +33,7 @@ def add_commands(commands):
     commands.add_parser("report", help="查看一项研究").add_argument("study")
     patch = commands.add_parser("diff", help="输出探索留下的改动，可以交给 git apply")
     patch.add_argument("study")
-    patch.add_argument("--proven", action="store_true", help="去掉末尾没有单独证实的改动")
+    patch.add_argument("--proven", action="store_true", help="只要证实有用的改动")
     choose = commands.add_parser("decide", help="由人决定是否采用结论")
     choose.add_argument("study")
     choose.add_argument("--who", required=True)
@@ -44,21 +49,47 @@ def explore_lines(view):
              f"{view['runs']} 次运行，{view['failed']} 次失败，用时 {view['run_seconds']} 秒；"
              f"调用{'智能体' if plan.get('agent') else '模型'} {view['model_calls']} 次"
              + (f"，{view['tokens']} 个 token" if view["tokens"] else "")]
+    before = view["cost"]
     for item in view["ideas"]:
         gap = item.get("screen")
         change = "" if gap is None else "，初看没有变化" if gap == 0 else f"，初看{'改善' if gap > 0 else '变差'} {abs(gap):.4g}"
         proof = "" if not item["proof"] else "，单独得到证实" if item["proof"]["proven"] else "，没有单独证实"
-        lines.append(f"{item['index'] + 1}. {item['idea']}\n   {item['outcome']}{change}{proof}")
+        found = _found(item["proof"], item["cost"], before) if item["proof"] and item["proof"]["verdict"] else None
+        before = item.get("cost") or before
+        name = f"{item['commit']} " if item["commit"] else ""
+        lines.append(f"{item['index'] + 1}. {name}{item['idea']}\n   "
+                     + (found if view["audit"] and found else f"{item['outcome']}{change}{'，' + found if found else proof}"))
     if end:
         lines += ["", end["text"]]
-        if end.get("held"):
+        if end.get("held") and not view["audit"]:
             lines.append(f"取出改动：cd {plan['folder']}，再用 research-loop diff {view['study']} 的输出执行 git apply")
-            if view["unproven_tail"]:
+            if view["lean"]:
+                lines.append("只要精简版，就给 diff 加 --proven")
+            elif view["unproven_tail"]:
                 lines.append(f"末尾 {view['unproven_tail']} 个改动没有单独证实。不想带上它们，就给 diff 加 --proven；这个版本没有单独上过测试集")
     if view["decision"]:
         d = view["decision"]
         lines += ["", f"{d['who']}决定{d['decision']}：{d['reason']}"]
     return lines
+
+
+def _found(proof, cost, before):
+    """按题复验的结果：说法、差距、区间，以及费用变成上一版的几倍。"""
+    if not proof["looks"]:
+        return f"{proof['verdict']}：{(proof['error'] or '')[:200]}"
+    look = proof["looks"][-1]
+    text = f"{proof['verdict']}：{look['diff']:+.3f}（{look['low']:+.3f} 至 {look['high']:+.3f}），{look['items']} 道题"
+    if times := cost_change(cost, before):
+        text += f"，费用是上一版的 {times:.2g} 倍"
+    return text
+
+
+def cost_change(cost, before):
+    """没写单价时按 token 数算。"""
+    if not cost or not before:
+        return None
+    new, old = (c.get("price") or c["input"] + c["output"] for c in (cost, before))
+    return new / old if old else None
 
 
 def as_lines(view):
@@ -102,14 +133,22 @@ def handle(args, journal):
     try:
         if hasattr(args, "study"):
             args.study = _full_id(journal, args.study)
-        if args.command == "explore" or (
-                args.command == "resume" and any_overview(journal, args.study).get("kind") == "explore"):
-            plan, files = (exploring.load_plan(args.plan) if args.command == "explore"
-                           else (any_overview(journal, args.study)["plan"], None))
-            agent = plan.get("agent")
-            if not agent and not Path(os.environ.get("RESEARCH_MODEL_ENV", "")).is_file():
+        past = any_overview(journal, args.study) if args.command == "resume" else {}
+        if args.command in ("explore", "audit") or past.get("kind") == "explore":
+            plan, files = (past["plan"], None) if past else exploring.load_plan(args.plan)
+            agent, checking = plan.get("agent"), args.command == "audit" or past.get("audit")
+            if not checking and not agent and not Path(os.environ.get("RESEARCH_MODEL_ENV", "")).is_file():
                 raise StudyError("请把 RESEARCH_MODEL_ENV 指向填好的 .env 文件，或在计划里写 agent")
-            if args.command == "explore":
+            if plan.get("model"):
+                try:
+                    key_for(plan["model"])
+                except OSError as error:
+                    raise StudyError(str(error)) from error
+            if args.command == "audit":
+                files, commits = exploring.read_commits(plan, args.span)
+                tell(f"逐个复验 {len(commits)} 个提交。只取其中的 {'、'.join(files)}，出题和打分一律用现在的文件。你的仓库不会被改动。")
+                study = exploring.explore(journal, plan, files, isolated=not args.no_isolation, tell=tell, commits=commits)
+            elif args.command == "explore":
                 who = f"你指定的智能体（{' '.join(agent)[:60]}…）" if agent else "DeepSeek"
                 tell(f"会把 {'、'.join(files)} 的代码和运行报错发给{who}，"
                      f"最多试 {plan['ideas']} 个想法。你的文件不会被改动。")
@@ -143,7 +182,10 @@ def handle(args, journal):
                 raise StudyError("这项研究没有留下改动")
             if not (view["conclusion"] or {}).get("held"):
                 print("注意：这些改动没有通过全部检验，不建议采用", file=sys.stderr)
-            if args.proven and view["proven_diff"]:
+            if args.proven and view["lean"]:
+                gone = "、".join(map(str, view["lean"]["gone"]))
+                print(f"这是精简版，已去掉第 {gone} 个改动。在 git apply 之前先回到改动前的版本", file=sys.stderr)
+            elif args.proven and view["proven_diff"]:
                 print(f"已去掉末尾 {view['unproven_tail']} 个没有单独证实的改动。这个版本没有单独上过测试集", file=sys.stderr)
             print(args.proven and view["proven_diff"] or view["diff"], end="")
         else:

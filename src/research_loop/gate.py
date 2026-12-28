@@ -1,0 +1,236 @@
+"""给隔离环境留一个只能问模型的小窗口。
+
+智能体写的代码不能联网。可要改进的东西本身是个智能体时，它总得问模型，于是由外面的程序代问：
+密钥留在外面；模型固定，换不了更强的；每次运行最多问几次是定好的；用了多少 token 都记下来。
+
+几版代码答同一批题时，一模一样的提问只真的问一次，回答共用。这样版本之间的差别只来自改动本身，
+不来自模型两次回答不一样，也省钱。同一次运行里重复问同一句话，仍然各问各的。
+
+窗口说的是 OpenAI 的格式，用 openai 等常见库写的智能体不用改代码，读环境变量就能连上。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import socket
+import socketserver
+import sqlite3
+import threading
+import time
+import urllib.error
+from collections import Counter
+from concurrent.futures import Future
+from http.client import HTTPException
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+from dotenv import dotenv_values
+
+DEEPSEEK = "https://api.deepseek.com"
+BIGGEST = 2_000_000  # 一次提问最多这么多字节
+WAITS = (1, 2, 4, 8, 16)  # 服务繁忙时隔几秒再问
+
+
+class Refused(Exception):
+    """模型服务说这次提问本身有问题，算代码的错。"""
+
+
+def key_for(model):
+    """密钥先从 RESEARCH_MODEL_ENV 指向的文件里找，再从环境变量里找。"""
+    name, path = model.get("key", "DEEPSEEK_API_KEY"), os.environ.get("RESEARCH_MODEL_ENV", "")
+    found = (dotenv_values(path, interpolate=False).get(name) if Path(path).is_file() else None) or os.environ.get(name)
+    if not found:
+        raise OSError(f"没有找到 {name}。请填进 .env，再把 RESEARCH_MODEL_ENV 指向它")
+    return found
+
+
+class Answers:
+    """问过的提问和回答。中断后接着跑，已经付过钱的不再问。"""
+
+    def __init__(self, path=":memory:"):
+        self.lock, self.asking = threading.Lock(), {}
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        with self.lock, self.db:
+            self.db.execute("CREATE TABLE IF NOT EXISTS answers (id TEXT PRIMARY KEY, reply TEXT NOT NULL)")
+
+    def get(self, name, ask):
+        """返回 (回答, 是不是这次新问的)。几处同时要同一个回答时，只有一处真的去问。"""
+        with self.lock:
+            row = self.db.execute("SELECT reply FROM answers WHERE id = ?", (name,)).fetchone()
+            if row:
+                return json.loads(row[0]), False
+            future, mine = self.asking.get(name), False
+            if future is None:
+                future, mine = self.asking.setdefault(name, Future()), True
+        if not mine:
+            return future.result(), False
+        try:
+            reply = ask()
+            with self.lock, self.db:
+                self.db.execute("INSERT INTO answers VALUES (?, ?)", (name, json.dumps(reply, ensure_ascii=False)))
+            future.set_result(reply)
+            return reply, True
+        except BaseException as error:
+            future.set_exception(error)  # 失败的不留，下次重新问
+            raise
+        finally:
+            with self.lock:
+                del self.asking[name]
+
+
+class _Server(ThreadingHTTPServer):
+    request_queue_size = 512  # 智能体会同时问很多题。默认只排 5 个，多出来的会被断开，像是它答错了
+    daemon_threads = True
+
+
+class _Unix(_Server):
+    """Linux 的隔离环境有自己的网络，够不着外面的端口，只能走文件。"""
+    address_family = getattr(socket, "AF_UNIX", None)
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "gate", 0
+
+
+class Gate:
+    """一次运行用一个窗口。scope 相同的几次运行，同样的提问共用回答。"""
+
+    def __init__(self, model, key, answers, scope, unix=None):
+        self.model, self.key, self.answers, self.scope = model, key, answers, scope
+        self.token, self.lock, self.seen = secrets.token_urlsafe(24), threading.Lock(), Counter()
+        self.used = {"calls": 0, "reused": 0, "input": 0, "cached": 0, "output": 0}
+        self.trouble = None  # 模型服务本身出了故障。这时不能怪到代码头上
+        self.unix = unix
+        self.server = _Unix(str(unix), self._handler()) if unix else _Server(("127.0.0.1", 0), self._handler())
+        self.port = None if unix else self.server.server_port
+
+    def __enter__(self):
+        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
+        return self
+
+    def __exit__(self, *_):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def env(self):
+        address = {} if self.unix else {"OPENAI_BASE_URL": f"http://127.0.0.1:{self.port}/v1"}
+        return address | {"OPENAI_API_KEY": self.token, "OPENAI_MODEL": self.model["name"],
+                          "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+
+    def _handler(gate):
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                try:
+                    size = int(self.headers.get("Content-Length") or 0)
+                    if not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + gate.token):
+                        status, reply = 401, "密钥不对"
+                    elif not self.path.endswith("/chat/completions"):
+                        status, reply = 404, "这个窗口只能问模型：/chat/completions"
+                    elif not 0 < size <= BIGGEST:
+                        status, reply = 413, f"一次提问不能超过 {BIGGEST} 字节"
+                    else:
+                        status, reply = gate.answer(json.loads(self.rfile.read(size)))
+                except (ValueError, AttributeError, TypeError) as error:
+                    status, reply = 400, f"提问的格式不对：{error}"
+                if isinstance(reply, str):
+                    reply = {"error": {"message": reply, "type": "gate"}}
+                body = json.dumps(reply, ensure_ascii=False).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+
+        return Handler
+
+    def answer(self, body):
+        """返回 (状态码, 回答或出错说明)。"""
+        if body.get("model", self.model["name"]) != self.model["name"]:
+            return 403, f"这次实验固定用 {self.model['name']}，不能换成 {body['model']}"
+        if body.get("stream"):
+            return 400, "这个窗口不支持流式输出"
+        body = {k: v for k, v in body.items() if k != "stream"} | {"model": self.model["name"]} | self.model.get("options", {})
+        text = json.dumps(body, ensure_ascii=False)
+        with self.lock:
+            if self.used["calls"] >= self.model["calls"]:
+                return 429, f"这次运行最多问 {self.model['calls']} 次模型，已经用完"
+            self.used["calls"] += 1
+            self.seen[text] += 1
+            turn = self.seen[text]
+        name = hashlib.sha256(json.dumps([self.model.get("url", DEEPSEEK), self.scope, turn, text]).encode()).hexdigest()
+        try:
+            reply, new = self.answers.get(name, lambda: self._ask(text))
+        except Refused as error:
+            return 400, f"模型服务拒绝了这次提问：{error}"
+        except OSError as error:
+            self.trouble = str(error)
+            return 502, self.trouble
+        usage = reply.get("usage") or {}
+        cached = usage.get("prompt_cache_hit_tokens") or (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+        with self.lock:
+            self.used["reused"] += not new
+            self.used["input"] += usage.get("prompt_tokens", 0)
+            self.used["cached"] += cached
+            self.used["output"] += usage.get("completion_tokens", 0)
+        return 200, reply
+
+    def _ask(self, text):
+        request = Request(self.model.get("url", DEEPSEEK).rstrip("/") + "/chat/completions", text.encode(),
+                          {"Authorization": "Bearer " + self.key, "Content-Type": "application/json"})
+        for wait in (*WAITS, None):
+            try:
+                with urlopen(request, timeout=120) as response:
+                    reply = json.load(response)
+                if not isinstance(reply, dict) or not reply.get("choices"):
+                    raise ValueError("回答里没有 choices")
+                return reply
+            except urllib.error.HTTPError as error:
+                said = f"HTTP {error.code} {error.read().decode(errors='replace')[:200]}"
+                if error.code in (400, 413, 422):
+                    raise Refused(said) from error
+                if error.code in (401, 402, 403, 404):  # 密钥不对、余额不足，等也没用
+                    raise OSError(f"模型服务不接受请求：{said}") from error
+            except (OSError, ValueError, HTTPException) as error:
+                said = str(error) or type(error).__name__
+            if wait is None:
+                raise OSError(f"模型服务一直没有正常回答：{said}")
+            time.sleep(wait)
+
+
+# 在 Linux 的隔离环境里先运行这一段：在里面开一个端口，把提问原样转给外面的窗口，再启动真正的命令。
+RELAY = """
+import os, socket, subprocess, sys, threading
+path, command = sys.argv[1], sys.argv[2:]
+def copy(a, b):
+    try:
+        while data := a.recv(65536):
+            b.sendall(data)
+    except OSError:
+        pass
+    try:
+        b.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+def serve(one):
+    with one, socket.socket(socket.AF_UNIX) as two:
+        two.connect(path)
+        back = threading.Thread(target=copy, args=(two, one))
+        back.start()
+        copy(one, two)
+        back.join()
+def accept(server):
+    while True:
+        threading.Thread(target=serve, args=(server.accept()[0],), daemon=True).start()
+server = socket.create_server(("127.0.0.1", 0), backlog=512)
+threading.Thread(target=accept, args=(server,), daemon=True).start()
+os.environ["OPENAI_BASE_URL"] = f"http://127.0.0.1:{server.getsockname()[1]}/v1"
+sys.exit(subprocess.run(command).returncode)
+"""

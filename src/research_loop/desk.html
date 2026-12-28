@@ -87,7 +87,7 @@ function act(label, work, main) {
   return button;
 }
 const field = (label, input) => h("label", {}, label, input);
-const tone = v => ({"成立": "ok", "有改进": "ok", "不成立": "bad"}[v] || "warn");
+const tone = v => ({"成立": "ok", "有改进": "ok", "真有用": "ok", "不成立": "bad", "变差了": "bad", "运行失败": "bad", "看不出": "muted"}[v] || "warn");
 const num = x => String(Number(x.toPrecision(4)));
 
 // ---------- 研究 ----------
@@ -118,20 +118,20 @@ async function studies(id) {
   await open(id || all[0].id);
 }
 
-// 每次查看时的优势和区间。区间整个在 0 右边才算成立。
-function looksChart(v) {
-  const looks = v.looks.filter(l => l.diff != null);
+// 每行一个优势和区间。区间整个在 0 右边才算成立。
+const looksChart = v => chart(v.looks.filter(l => l.diff != null).map(l => ({...l, name: `${l.seeds} 个种子`})));
+function chart(looks) {
   if (!looks.length) return null;
   const W = Math.max(300, Math.min(720, $main.clientWidth - 74)), left = 90, right = 16, row = 34, H = looks.length * row + 40;
   const low = Math.min(0, ...looks.map(l => l.low)), high = Math.max(0, ...looks.map(l => l.high)), span = high - low || 1;
   const x = value => left + (value - low) / span * (W - left - right);
-  const words = looks.map(l => `${l.seeds} 个种子，优势 ${num(l.diff)}，区间 ${num(l.low)} 至 ${num(l.high)}`).join("；");
+  const words = looks.map(l => `${l.name}，优势 ${num(l.diff)}，区间 ${num(l.low)} 至 ${num(l.high)}`).join("；");
   const svg = s("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": words});
   svg.append(s("line", {x1: x(0), x2: x(0), y1: 4, y2: H - 26, stroke: "var(--muted)", "stroke-dasharray": "3 3"}),
     s("text", {x: x(0), y: H - 8, "text-anchor": "middle"}, "0，没有差别"));
   looks.forEach((l, i) => {
     const y = 20 + i * row, color = `var(--${tone(l.verdict)})`;
-    svg.append(s("text", {x: 0, y: y + 4}, `${l.seeds} 个种子`), s("line", {x1: x(l.low), x2: x(l.high), y1: y, y2: y, stroke: color, "stroke-width": 3, "stroke-linecap": "round"}),
+    svg.append(s("text", {x: 0, y: y + 4}, l.name), s("line", {x1: x(l.low), x2: x(l.high), y1: y, y2: y, stroke: color, "stroke-width": 3, "stroke-linecap": "round"}),
       s("circle", {cx: x(l.diff), cy: y, r: 5, fill: color}));
   });
   return svg;
@@ -151,28 +151,43 @@ const diffView = text => h("pre", {}, text.trimEnd().split("\n").map(line => h("
 function exploration(v) {
   const p = v.plan, end = v.conclusion, lower = p.lower_is_better, test = end?.test;
   const change = i => i.screen ? `${i.screen > 0 ? "改善" : "变差"} ${num(Math.abs(i.screen))}` : "没有变化";
-  const proof = i => !i.proof ? "" : i.proof.proven ? h("span", {class: "ok"}, "单独证实") : h("span", {class: "muted"}, "没有单独证实");
-  const whole = v.whole && {looks: v.whole.looks.map(l => ({...l, verdict: l.low > 0 ? "成立" : "证据不足"}))};
-  return h("div", {class: "card"}, h("p", {class: "small muted", style: "margin:0"}, `探索 · ${p.metric}，${lower ? "越低越好" : "越高越好"}`), h("h1", {}, p.goal),
+  const proof = i => !i.proof ? "" : i.proof.verdict ? h("span", {class: tone(i.proof.verdict)}, i.proof.verdict)
+    : i.proof.proven ? h("span", {class: "ok"}, "单独证实") : h("span", {class: "muted"}, "没有单独证实");
+  const whole = v.whole && !p.by_item && {looks: v.whole.looks.map(l => ({...l, verdict: l.low > 0 ? "成立" : "证据不足"}))};
+  // 按题复验时，每个改动一行，最后一行是整体。
+  const kept = v.ideas.filter(i => i.proof?.verdict), last = x => ({...x.looks.at(-1), verdict: x.verdict});
+  const changes = [...kept.map(i => ({...last(i.proof), name: `第 ${i.index + 1} 个`})), v.whole?.verdict && {...last(v.whole), name: "整体"}].filter(x => x && x.diff != null);
+  let before = v.cost;
+  const price = c => c && (c.price ?? c.input + c.output);
+  kept.forEach(i => { i.times = price(i.cost) / price(before); before = i.cost || before; });
+  const found = i => i.proof?.verdict && i.proof.looks.length > 0 && h("p", {class: "small"}, `${i.proof.looks.at(-1).items} 道没见过的题上，差距 ${num(last(i.proof).diff)}，区间 ${num(last(i.proof).low)} 至 ${num(last(i.proof).high)}。`,
+    i.cost && `平均每题问 ${num(i.cost.calls)} 次模型、用 ${Math.round(i.cost.input + i.cost.output)} 个 token` + (i.times ? `，费用是上一版的 ${num(Math.round(i.times * 100) / 100)} 倍。` : "。"));
+  return h("div", {class: "card"}, h("p", {class: "small muted", style: "margin:0"}, `${v.audit ? "提交复验" : "探索"} · ${p.metric}，${lower ? "越低越好" : "越高越好"}`), h("h1", {}, p.goal),
     end ? h("p", {}, end.held ? h("strong", {class: "ok"}, "有改进") : h("strong", {class: "warn"}, "held" in end ? "不能确认有改进" : "没有找到改进"))
-      : h("div", {}, h("p", {}, v.whole || (v.ideas.length === p.ideas && v.ideas.at(-1).outcome !== "进行中") ? "想法试完了，正在换新种子复验" : `正在试第 ${Math.max(1, v.ideas.length)} 个想法，共 ${p.ideas} 个`, `，已经跑了 ${v.runs} 次。页面会自己更新。`),
+      : h("div", {}, h("p", {}, v.audit ? `正在逐个复验 ${v.ideas.length} 个提交` : v.whole || (v.ideas.length === p.ideas && v.ideas.at(-1).outcome !== "进行中") ? "想法试完了，正在换新种子复验" : `正在试第 ${Math.max(1, v.ideas.length)} 个想法，共 ${p.ideas} 个`, `，已经跑了 ${v.runs} 次。页面会自己更新。`),
         h("p", {class: "small muted"}, "如果终端里已经停了，用下面的命令接着跑，跑过的不会重跑。"), h("pre", {}, `uv run --locked research-loop resume ${v.study}`)),
-    test && h("p", {class: "text"}, `${p.metric}：${num(test.old)} → `, h("strong", {}, num(test.new)), h("span", {class: "small muted"}, "（封存的测试集）")),
+    test && h("p", {class: "text"}, `${p.metric}：${num(test.old)} → `, h("strong", {}, num(test.new)), h("span", {class: "small muted"}, test.items ? `（${test.items} 道没见过的题）` : "（封存的测试集）")),
     end && h("p", {}, end.text),
     !v.isolated && h("p", {class: "small warn"}, "这次没有隔离，模型写的代码能读写这台电脑上的文件，也可能看到答案。"),
     v.decision && h("p", {}, `${v.decision.who}决定${v.decision.decision}：${v.decision.reason}`),
     decideForm(v, "是否采用这些改动"),
-    h("h2", {}, `试过的 ${v.ideas.length} 个想法`),
-    v.ideas.map(i => h("details", {"data-key": i.index}, h("summary", {}, `${i.index + 1}. ${i.idea} `, h("span", {class: "small " + (i.outcome === "先留下" ? "ok" : "muted")}, i.outcome), " ",
+    changes.length > 0 && h("div", {}, h("h2", {}, v.audit ? "每个提交带来的差距" : "每个留下的改动带来的差距"), chart(changes),
+      h("p", {class: "small muted"}, "点是平均差距，线是区间。整条线在 0 右边才算真有用。全部结论同时成立的把握是 95%。")),
+    v.lean && h("details", {"data-key": "lean"}, h("summary", {}, `精简版：去掉第 ${v.lean.gone.join("、")} 个，只留真有用的 `, v.lean.proof && h("span", {class: "small " + tone(v.lean.proof.verdict)}, `比原来的${{真有用: "好", 变差了: "差"}[v.lean.proof.verdict] || "看不出差别"}`)),
+      v.lean.proof && h("div", {}, chart([{...last(v.lean.proof), name: "比原来的"}, {...last(v.lean.versus), name: "比全部留下"}].filter(x => x.diff != null)),
+        h("p", {class: "small muted"}, `换了 ${last(v.lean.proof).items} 道新题检验。`, v.lean.cost && v.ideas.at(-1).cost && `每题费用是全部留下时的 ${num(Math.round(price(v.lean.cost) / price(v.ideas.at(-1).cost) * 100) / 100)} 倍。`)),
+      h("p", {class: "small muted"}, "先回到改动前的版本，再取出精简版："), h("pre", {}, `research-loop diff --proven ${v.study} > 精简.patch\ngit apply 精简.patch`), diffView(v.lean.diff)),
+    h("h2", {}, v.audit ? `${v.ideas.length} 个提交` : `试过的 ${v.ideas.length} 个想法`),
+    v.ideas.map(i => h("details", {"data-key": i.index}, h("summary", {}, `${i.index + 1}. `, i.commit && h("code", {}, i.commit), ` ${i.idea} `, !v.audit && h("span", {class: "small " + (i.outcome === "先留下" ? "ok" : "muted")}, i.outcome), " ",
       h("span", {class: "small"}, proof(i))),
-      h("p", {class: "small muted"}, i.screen != null && `${p.screen_seeds} 个种子初看${change(i)}。`, i.repaired && "第一稿跑不起来，模型修过一次。"),
-      i.error && h("pre", {}, i.error), i.diff && diffView(i.diff))),
+      h("p", {class: "small muted"}, i.screen != null && `${p.screen_seeds} ${p.by_item ? "批开发题" : "个种子"}初看${change(i)}。`, i.repaired && "第一稿跑不起来，模型修过一次。"),
+      found(i), (i.error || i.proof?.error) && h("pre", {}, i.error || i.proof.error), i.diff && diffView(i.diff))),
     whole && h("div", {}, h("h2", {}, "换新种子复验：最后的代码比原来的好多少"), looksChart(whole)),
-    v.diff && h("details", {}, h("summary", {}, "合并后的全部改动"), end?.held && h("p", {class: "small muted"}, "采用后，在计划所在的文件夹里把它交给 git apply："),
+    v.diff && !v.audit && h("details", {}, h("summary", {}, "合并后的全部改动"), end?.held && h("p", {class: "small muted"}, "采用后，在计划所在的文件夹里把它交给 git apply："),
       end?.held && h("pre", {}, `research-loop diff ${v.study} > 改动.patch\ngit apply 改动.patch`), diffView(v.diff)),
-    v.proven_diff && end?.held && h("details", {}, h("summary", {}, `去掉末尾 ${v.unproven_tail} 个没有单独证实的改动`), h("p", {class: "small muted"}, "这个版本没有单独上过测试集。"),
+    v.proven_diff && !v.lean && end?.held && !v.audit && h("details", {}, h("summary", {}, `去掉末尾 ${v.unproven_tail} 个没有单独证实的改动`), h("p", {class: "small muted"}, "这个版本没有单独上过测试集。"),
       h("pre", {}, `research-loop diff --proven ${v.study} > 改动.patch\ngit apply 改动.patch`), diffView(v.proven_diff)),
-    h("p", {class: "small muted", style: "margin-top:18px"}, `${v.runs} 次运行，${v.failed} 次失败，共 ${v.run_seconds} 秒；调用${p.agent?.length ? "智能体" : "模型"} ${v.model_calls} 次${v.tokens ? `，${v.tokens} 个 token` : ""}。`),
+    h("p", {class: "small muted", style: "margin-top:18px"}, `${v.runs} 次运行，${v.failed} 次失败，共 ${v.run_seconds} 秒${v.audit ? "" : `；调用${p.agent?.length ? "智能体" : "模型"} ${v.model_calls} 次${v.tokens ? `，${v.tokens} 个 token` : ""}`}。`),
     h("details", {}, h("summary", {}, "开始前登记的计划"), h("pre", {}, JSON.stringify(p, null, 2))));
 }
 

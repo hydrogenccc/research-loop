@@ -1,6 +1,6 @@
 """在受限环境里运行智能体写的代码。
 
-不能联网，不能读用户的文件（只放行 Python 环境、代码副本和输入），只能写输出和临时文件夹，
+不能联网（计划里写了模型时，只开一个问模型的小窗口，见 gate.py），不能读用户的文件（只放行 Python 环境、代码副本和输入），只能写输出和临时文件夹，
 也不能启动 Python 以外的程序。macOS 用自带的 sandbox-exec，Linux 用 bubblewrap（要先装好 bwrap）。
 """
 
@@ -14,6 +14,8 @@ import sys
 import time
 from functools import cache
 from pathlib import Path
+
+from research_loop.gate import RELAY
 
 TOOL = "/usr/bin/sandbox-exec"
 # 用户文件和别的临时文件都在这些位置下面，先全部禁读，再逐个放行。
@@ -50,10 +52,11 @@ def _quote(path):
     return f'(subpath "{text}")'
 
 
-def profile(readable, writable):
+def profile(readable, writable, port=None):
     python = {sys.prefix, sys.base_prefix}
     return "\n".join((
         "(version 1)", "(allow default)", "(deny network*)",
+        *([f'(allow network-outbound (remote ip "localhost:{port}"))'] if port else []),
         "(deny file-read* " + " ".join(_quote(p) for p in PRIVATE) + ")",
         "(allow file-read-metadata)",
         "(allow file-read* " + " ".join(sorted(_quote(p) for p in (*python, *readable, *writable))) + ")",
@@ -79,17 +82,22 @@ def hide(command, paths):
     return [*out, *command]
 
 
-def run(command, cwd, timeout, readable=(), writable=(), isolated=True):
+def run(command, cwd, timeout, readable=(), writable=(), isolated=True, gate=None):
     """返回 (退出码或 None, 标准输出, 标准错误, 秒数)。None 表示超时，整组进程都会被结束。"""
     env = {"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
            # 几次运行会同时进行，每次只用一个线程，避免互相抢，也让结果稳定。
            "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "VECLIB_MAXIMUM_THREADS": "1"}
     if writable:
         env["TMPDIR"] = env["HOME"] = str(writable[-1])
+    if gate:
+        env |= gate.env()
+        if gate.unix:  # 隔离环境有自己的网络，由里面的一小段程序转接
+            command = [sys.executable, "-c", RELAY, str(gate.unix), *command]
+            readable = (*readable, gate.unix)
     if isolated:
         if not available():
             raise RuntimeError("这台电脑没有可用的隔离环境")
-        wrapper = ([TOOL, "-p", profile((cwd, *readable), writable)] if sys.platform == "darwin"
+        wrapper = ([TOOL, "-p", profile((cwd, *readable), writable, gate and gate.port)] if sys.platform == "darwin"
                    else bwrap(cwd, readable, writable))
         command = [*wrapper, *command]
     started = time.monotonic()

@@ -3,6 +3,9 @@
 探索时放手：每个想法用固定的几个种子快速比一下，更好就先留下，接着往上叠。
 汇报时从严：换一批没用过的种子，先证实“整体确实更好”，再逐个标明哪些改动单独得到证实。
 测试集封存到最后只开一次。模型只提想法和改代码；跑什么、留不留、何时停都由程序决定。
+
+要改的东西也可以是个会问大模型的智能体（计划里写 model）。这时每道题各答各的，可以按题算证据（by_item）。
+已经有一串提交、不需要再找想法时，用 audit 从 Git 历史里取出每一版，直接复验。
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import mean
@@ -26,6 +30,8 @@ from uuid import uuid4
 from research_loop import sandbox, study
 from research_loop.campaign import Artifact, Stage
 from research_loop.check import _number, interval, t_quantile
+from research_loop.evidence import bounds, hopeless
+from research_loop.gate import Answers, Gate, key_for
 from research_loop.record import recorder
 from research_loop.study import WAITING, StudyError, schedule
 
@@ -36,8 +42,10 @@ HEADROOM = 0.7  # 探索时新代码只能用时限的七成，免得留下的�
 HOPE = 0.5  # 复验时的乐观程度，见 _hopeless
 KEPT, DROPPED = "先留下", "没有更好"
 BROKEN, REPEATED, NO_ANSWER = "运行失败", "和试过的一样", "没有给出可用的改动"
+BETTER, WORSE, UNSURE = "真有用", "变差了", "看不出"  # 按题复验后的三种说法
 DEFAULTS = {"lower_is_better": False, "context": "", "readable": [], "agent": [], "prove_each": True, "ideas": 12,
-            "screen_seeds": 3, "first_seeds": 8, "max_seeds": 32, "test_seeds": 12, "timeout": 120, "workers": 4}
+            "screen_seeds": 3, "first_seeds": 8, "max_seeds": 32, "test_seeds": 12, "timeout": 120, "workers": 4,
+            "model": {}, "by_item": False, "lean_seeds": 6}
 COMMANDS = {"prepare": ("{input}", "{answer}", "{seed}", "{split}"), "run": ("{input}", "{output}", "{seed}"),
             "score": ("{answer}", "{output}")}
 
@@ -69,7 +77,7 @@ def load_plan(path):
             raise StudyError(f"计划缺少 {name}")
     if not isinstance(plan["context"], str):
         raise StudyError("context 必须是文字")
-    for name in ("lower_is_better", "prove_each"):
+    for name in ("lower_is_better", "prove_each", "by_item"):
         if not isinstance(plan[name], bool):
             raise StudyError(f"{name} 必须是 true 或 false")
     for name in ("editable", "readable", "agent"):
@@ -86,8 +94,9 @@ def load_plan(path):
             raise StudyError(f"{name} 里缺少 {'、'.join(missing)}")
     if any("{answer}" in part for part in plan["run"]):
         raise StudyError("run 里不能有 {answer}，智能体的代码不应该知道答案在哪")
-    for name, low in (("ideas", 1), ("screen_seeds", 2), ("first_seeds", 3), ("max_seeds", 3),
-                      ("test_seeds", 3), ("timeout", 1), ("workers", 1)):
+    _check_model(plan["model"])
+    for name, low in (("ideas", 1), ("screen_seeds", 1 if plan["by_item"] else 2), ("first_seeds", 3), ("max_seeds", 3),
+                      ("test_seeds", 3), ("lean_seeds", 0), ("timeout", 1), ("workers", 1)):
         if isinstance(plan[name], bool) or not isinstance(plan[name], int) or plan[name] < low:
             raise StudyError(f"{name} 必须是不小于 {low} 的整数")
     if plan["max_seeds"] < plan["first_seeds"] or plan["max_seeds"] > 10_000:
@@ -103,6 +112,21 @@ def load_plan(path):
                       for name in sorted(locked | set(plan["readable"]))}
     plan["folder"] = str(folder)
     return plan, {name: _inside(folder, name).read_text(encoding="utf-8") for name in plan["editable"]}
+
+
+def _check_model(model):
+    """智能体要问的模型：name 和 calls（每次运行最多问几次）必填。"""
+    known = {"name": str, "calls": int, "url": str, "key": str, "options": dict, "prices": dict}
+    if not isinstance(model, dict) or set(model) - set(known):
+        raise StudyError(f"model 要写成对象，字段只能是 {'、'.join(known)}")
+    if model and not {"name", "calls"} <= set(model):
+        raise StudyError("model 里要有 name（模型名）和 calls（每次运行最多问几次）")
+    for name, value in model.items():
+        if not isinstance(value, known[name]) or isinstance(value, bool) or not value:
+            raise StudyError(f"model 里的 {name} 写得不对")
+    prices = model.get("prices", {})
+    if prices and (set(prices) != {"input", "cached", "output"} or any(_number(p) is None for p in prices.values())):
+        raise StudyError("prices 要写明 input、cached、output，单位是每百万 token 的价格")
 
 
 def _digest(data):
@@ -125,9 +149,21 @@ def _fill(command, **values):
     return out
 
 
-def run_once(plan, files, split, seed, isolated=True):
+@contextmanager
+def _window(plan, split, seed, isolated, answers):
+    """计划里写了模型时，给智能体的代码开一个只能问模型的窗口。"""
+    if not plan.get("model"):
+        yield None
+        return
+    with TemporaryDirectory() as place:
+        unix = Path(place) / "ask" if isolated and sys.platform != "darwin" else None
+        with Gate(plan["model"], key_for(plan["model"]), answers or Answers(), [split, seed], unix) as gate:
+            yield gate
+
+
+def run_once(plan, files, split, seed, isolated=True, answers=None):
     """出题、运行智能体的代码、打分。三步分开，只有中间一步是智能体的代码。"""
-    with TemporaryDirectory() as directory:
+    with TemporaryDirectory() as directory, _window(plan, split, seed, isolated, answers) as gate:
         root = Path(directory).resolve()
         at = {name: root / name for name in ("code", "input", "answer", "output", "tmp")}
         for path in at.values():
@@ -143,8 +179,12 @@ def run_once(plan, files, split, seed, isolated=True):
             (at["code"] / name).write_text(text, encoding="utf-8")
         code, _, err, seconds = sandbox.run(
             _fill(plan["run"], input=at["input"], output=at["output"], seed=seed), at["code"], plan["timeout"],
-            readable=(at["input"],), writable=(at["output"], at["tmp"]), isolated=isolated)
+            readable=(at["input"],), writable=(at["output"], at["tmp"]), isolated=isolated, gate=gate)
         row = {"status": "failed", "value": None, "seconds": seconds}
+        if gate:
+            if gate.trouble:  # 模型服务出了故障，这次不算数。停下来，修好后接着跑
+                raise OSError(gate.trouble)
+            row["model"] = gate.used
         if code is None:
             return row | {"error": f"超过 {plan['timeout']:g} 秒"}
         if code:
@@ -162,7 +202,21 @@ def run_once(plan, files, split, seed, isolated=True):
         value = _number(result.get(plan["metric"])) if isinstance(result, dict) else None
         if value is None:
             return row | {"error": f"输出无法打分：{(err or out or '没有结果').strip()[-500:]}"}
+        if isinstance(result.get("notes"), str):  # 出题人想让提想法的一方看到的话，比如答错的例子
+            row["notes"] = result["notes"][:4000]
+        if plan.get("by_item"):
+            row["items"] = _items(result.get("items"), value, plan["metric"])
         return row | {"status": "ok", "value": value}
+
+
+def _items(items, value, metric):
+    """每道题的得分，用来按题算证据。"""
+    if not isinstance(items, dict) or not items or not all(
+            _number(x) is not None and 0 <= _number(x) <= 1 for x in items.values()):
+        raise StudyError("计划写了 by_item，打分结果里就要有 items：{题号: 0 到 1 之间的得分}")
+    if abs(sum(map(_number, items.values())) / len(items) - value) > 1e-6:
+        raise StudyError(f"{metric} 不等于各题得分的平均，不能按题算证据。请去掉 by_item，按种子算")
+    return {name: _number(x) for name, x in items.items()}
 
 
 # ---------- 提想法 ----------
@@ -194,11 +248,15 @@ def _prompt(plan, files, history, broken, in_folder=False):
         if in_folder else
         "返回 JSON：idea（一句中文，写明改了什么、为什么）和 files（对象，键是文件名，值是修改后的完整文件内容）。\n"
         f"当前代码：{json.dumps(files, ensure_ascii=False)}\n")
+    model = plan.get("model")
+    limits = (f"只能问 {model['name']} 这一个模型，每次运行最多问 {model['calls']} 次。" if model else "只用一个线程。")
     prompt = (
-        f"你在改进一段机器学习代码。目标：{plan['goal']}\n指标 {plan['metric']}，{better}。\n{plan['context']}\n"
+        f"你在改进{'一个会问大模型的智能体' if model else '一段机器学习代码'}。目标：{plan['goal']}\n指标 {plan['metric']}，{better}。\n{plan['context']}\n"
         "每次只做一个改动，说清为什么可能有效。代码在隔离环境里运行，不能联网，只能用已有的库，"
-        f"单次不能超过 {plan['timeout'] * HEADROOM:g} 秒，只用一个线程。必须保留现有的命令行参数和输出格式。\n"
+        f"单次不能超过 {plan['timeout'] * HEADROOM:g} 秒，{limits}必须保留现有的命令行参数和输出格式。\n"
         f"{answer}试过的想法和结果：{json.dumps(history, ensure_ascii=False)}\n")
+    if plan.get("notes"):
+        prompt += f"现在的代码在开发题上的情况：\n{plan['notes']}\n"
     if broken:
         draft = "文件夹里已经是上一稿的代码。" if in_folder else f"上一稿代码：{json.dumps(broken['files'], ensure_ascii=False)}\n"
         prompt += f"上一稿“{broken['idea']}”运行失败：{broken['error']}\n{draft}请修好它，不要换想法。"
@@ -307,6 +365,8 @@ class Lab:
 
     def __init__(self, plan, journal, study_id, records, isolated=True, tell=lambda text: None):
         self.plan, self.isolated, self.tell = plan, isolated, tell
+        # 问过模型的话存在记录旁边，中断后接着跑，已经付过钱的不再问。
+        self.answers = Answers(journal.path.with_name(journal.path.stem + "-answers.sqlite3")) if plan.get("model") else None
         self.save = recorder(journal, study_id, records[-1]["id"])
         self.original = code_id(records[0]["content"]["files"]) if "files" in records[0]["content"] else None
         self.done, self.kept = {}, {}
@@ -331,7 +391,8 @@ class Lab:
         jobs = {(code_id(files), split, seed): files for files in versions for seed in seeds}
         todo = {key: files for key, files in jobs.items() if key not in self.done}
         with ThreadPoolExecutor(min(self.plan["workers"], len(todo) or 1)) as pool:
-            running = {pool.submit(run_once, self._limits(key), files, split, key[2], self.isolated): key
+            extra = (self.answers,) if self.answers else ()
+            running = {pool.submit(run_once, self._limits(key), files, split, key[2], self.isolated, *extra): key
                        for key, files in todo.items()}
             try:
                 for future in as_completed(running):
@@ -350,6 +411,11 @@ class Lab:
         if split != "dev" or seed >= CONFIRM_START or code == self.original:
             return self.plan
         return self.plan | {"timeout": self.plan["timeout"] * HEADROOM}
+
+    def notes(self, files):
+        """这版代码在开发题上的情况，由打分程序写。只有开发题的能给提想法的一方看。"""
+        rows = [self.done.get((code_id(files), "dev", seed), {}) for seed in range(self.plan["screen_seeds"])]
+        return "\n".join(r["notes"] for r in rows if r.get("notes"))
 
     def compare(self, new, old, seeds, looks):
         """逐次查看，返回 (是否更好, 每次查看的结果, 失败原因)。"""
@@ -370,14 +436,19 @@ class Lab:
 
 # ---------- 流程 ----------
 
-def explore(journal, plan=None, files=None, study_id=None, propose=None, isolated=True, tell=lambda text: None):
-    """开始或接着跑一次探索，返回编号。propose 不填时，按计划用 agent 命令或 DeepSeek。"""
+def explore(journal, plan=None, files=None, study_id=None, propose=None, isolated=True, tell=lambda text: None,
+            commits=None):
+    """开始或接着跑一次探索，返回编号。propose 不填时，按计划用 agent 命令或 DeepSeek。
+
+    给了 commits（见 read_commits）就不再找想法，直接把这些提交逐个复验。
+    """
     if study_id is None:
         _check_isolation(isolated)
         study_id = str(uuid4())
         journal.create_campaign(study_id, plan["goal"], datetime.now(UTC).isoformat())
         journal.append_artifact(Artifact.create(study_id, Stage.QUESTION,
-                                                {"explore": plan, "files": files, "isolated": isolated}))
+                                                {"explore": plan, "files": files, "isolated": isolated}
+                                                | ({"commits": commits} if commits else {})))
     records = _records(journal, study_id)
     start = records[0]["content"]
     plan, original = start["explore"], start["files"]
@@ -390,15 +461,32 @@ def explore(journal, plan=None, files=None, study_id=None, propose=None, isolate
             raise StudyError(f"{name} 在探索开始后被改过，结果前后不能比较。请新开一次探索")
     lab = Lab(plan, journal, study_id, records, start["isolated"], tell)
     lab.opened = _opened_before(journal, study_id, plan)
-    looks, screen = schedule(plan), range(plan["screen_seeds"])
     lab.once(Stage.EXPERIMENT_SPEC, "spec", lambda: {
-        "look_at": looks, "error_rate": ERROR_RATE,
-        "test": "封存到最后，只运行一次"})
-    (base,), rows = lab.values((original,), "dev", screen)
+        "look_at": "每批都看" if plan.get("by_item") else schedule(plan), "error_rate": ERROR_RATE,
+        "test": "封存到最后，分批打开，只用来复验" if plan.get("by_item") else "封存到最后，只运行一次"})
+    if start.get("commits"):
+        chain = _replay(lab, original, start["commits"])
+    else:
+        chain = _search(lab, original, propose)
+    if plan.get("by_item") and len(chain) > 1:
+        _prove(lab, chain)
+        _lean(lab, chain)
+        end = lambda: _report(lab, chain, bool(start.get("commits")))
+    else:
+        proof = _confirm(lab, chain) if len(chain) > 1 else None
+        end = lambda: _finish(lab, chain, proof)
+    lab.once(Stage.ANALYSIS, "conclusion", end)
+    return study_id
+
+
+def _search(lab, original, propose):
+    """反复提想法、改代码，初看更好就留下。返回每次留下后的完整代码，第一份是原来的。"""
+    plan = lab.plan
+    (base,), rows = lab.values((original,), "dev", range(plan["screen_seeds"]))
     error = next((r["error"] for r in rows[0] if r["status"] != "ok"), None)
     if error:
         raise StudyError(f"原来的代码就跑不通，请先修好：{error}")
-    tell(f"原来的代码：{plan['metric']} {_shown(plan, mean(base)):.4g}")
+    lab.tell(f"原来的代码：{plan['metric']} {_shown(plan, mean(base)):.4g}")
 
     chain, tried, history = [original], {code_id(original)}, []
     for index in range(plan["ideas"]):
@@ -408,10 +496,53 @@ def explore(journal, plan=None, files=None, study_id=None, propose=None, isolate
                         **({"错误": verdict["error"][-200:]} if verdict["error"] else {})})
         if verdict["outcome"] == KEPT:
             chain.append(used)
-        tell(f"{index + 1}. {idea['idea'][:60]}：{verdict['outcome']}")
-    proof = _confirm(lab, chain, looks) if len(chain) > 1 else None
-    lab.once(Stage.ANALYSIS, "conclusion", lambda: _finish(lab, chain, proof))
-    return study_id
+        lab.tell(f"{index + 1}. {idea['idea'][:60]}：{verdict['outcome']}")
+    return chain
+
+
+def _replay(lab, original, commits):
+    """把 Git 里的提交当成已经留下的改动，记进记录。"""
+    chain = [original]
+    for index, commit in enumerate(commits):
+        lab.once(Stage.HYPOTHESES, f"idea-{index}-1", lambda: {
+            "kind": "idea", "index": index, "attempt": 1, "idea": commit["title"], "commit": commit["id"],
+            "files": commit["files"], "error": None, "base": code_id(chain[-1]), "calls": [], "seconds": 0})
+        lab.once(Stage.ANALYSIS, f"verdict-{index}", lambda: {
+            "kind": "verdict", "index": index, "outcome": KEPT, "code": code_id(commit["files"]), "screen": None, "error": None})
+        chain.append(commit["files"])
+    return chain
+
+
+def read_commits(plan, span):
+    """取出 span（如 main..agent）里改过 editable 的提交，返回 (起点的文件, 每个提交)。
+
+    只有 editable 按提交取。出题、打分和其他文件一律用现在文件夹里的，所以提交里改了打分程序也没有用。
+    """
+    def git(*args):
+        done = subprocess.run(["git", "-C", plan["folder"], *args], capture_output=True, text=True)
+        if done.returncode:
+            raise StudyError(f"Git 出错：{done.stderr.strip()[-300:]}")
+        return done.stdout
+
+    def files(commit):
+        return {name: git("show", f"{commit}:./{name}") for name in plan["editable"]}
+
+    first, dots, last = span.partition("..")
+    if not first or span.startswith("-") or last.startswith((".", "-")):
+        raise StudyError("提交范围要写成 起点..终点，例如 main..HEAD。起点是改动之前的那个提交")
+    log = git("log", "--reverse", "--first-parent", "--format=%h%x00%s", f"{first}..{last or 'HEAD'}", "--",
+              *(f"./{name}" for name in plan["editable"]))
+    before = original = files(first)
+    commits = []
+    for line in log.splitlines():
+        name, _, title = line.partition("\0")
+        after = files(name)
+        if after != before:
+            commits.append({"id": name, "title": title[:300], "files": after})
+        before = after
+    if not commits:
+        raise StudyError(f"{span} 里没有提交改过 {'、'.join(plan['editable'])}")
+    return original, commits
 
 
 def _check_isolation(isolated):
@@ -430,7 +561,8 @@ def _try(lab, propose, index, best, tried, history):
         def ask():
             calls, started, error = [], time.monotonic(), None
             try:
-                answer = propose(plan, best, history, broken, calls.append)
+                notes = lab.notes(best)
+                answer = propose(plan | {"notes": notes} if notes else plan, best, history, broken, calls.append)
                 check_proposal(answer, plan["editable"])
             except ValueError as problem:  # 格式一直不对只算这个想法作废，断网等故障要停下
                 if plan.get("agent") and index == 0:  # 多半是没登录、没设密钥，别等到早上才发现一整晚都跑空了
@@ -465,12 +597,12 @@ def _try(lab, propose, index, best, tried, history):
     return end(KEPT if change > 0 else DROPPED, change)
 
 
-def _confirm(lab, chain, looks):
+def _confirm(lab, chain):
     """先比较最后的代码和原来的代码；证实了，再把每个留下的改动和它的前一版比。
 
     整体没有证实就不再往下比。这样两层加起来，出现任何假改进的概率仍不超过 ERROR_RATE。
     """
-    seeds = [CONFIRM_START + i for i in range(lab.plan["max_seeds"])]
+    looks, seeds = schedule(lab.plan), [CONFIRM_START + i for i in range(lab.plan["max_seeds"])]
 
     def test(key, new, old, tests):
         def make():
@@ -488,6 +620,148 @@ def _confirm(lab, chain, looks):
                 step = test(f"proof-{i}", chain[i], chain[i - 1], len(chain) - 1)
                 lab.tell(f"第 {i} 个留下的改动：" + ("单独得到证实" if step["proven"] else "没有单独证实"))
     return whole
+
+
+def _watch(lab, versions, pairs, batches):
+    """每版代码答同样的没见过的题，一批一批地加，直到每个比较都有结论，或者题用完。
+
+    pairs 是 {名字: (旧版, 新版)}，平分 ERROR_RATE，所以这些结论同时成立的把握是 95%，随时看、随时停都一样。
+    """
+    alpha, sign = ERROR_RATE / len(pairs), -1 if lab.plan["lower_is_better"] else 1
+    found = {name: {"verdict": None, "looks": [], "error": None} for name in pairs}
+    gaps, most = {name: [] for name in pairs}, len(batches)
+    for count, batch in enumerate(batches, 1):
+        need = sorted({v for name, pair in pairs.items() if not found[name]["verdict"] for v in pair})
+        if not need:
+            break
+        _, rows = lab.values([versions[v] for v in need], "test", [batch])
+        row = {version: line[0] for version, line in zip(need, rows)}
+        for name, (old, new) in pairs.items():
+            one = found[name]
+            if old not in row or new not in row or one["error"]:
+                continue
+            if error := row[new].get("error") or row[old].get("error"):
+                one["error"], verdict = error, BROKEN
+            else:
+                a, b = row[new]["items"], row[old]["items"]
+                if set(a) != set(b):
+                    raise StudyError("两版代码在同一批里答的题不一样，不能比较。同一个种子必须出同样的题")
+                gaps[name] += [round(sign * (a[item] - b[item]), 9) for item in b]
+                diff, low, high = bounds(gaps[name], alpha)
+                one["looks"].append({"items": len(gaps[name]), "diff": diff, "low": low, "high": high,
+                                     "level": round(100 - 100 * alpha, 3)})
+                verdict = BETTER if low > 0 else WORSE if high < 0 else UNSURE if count == most or (
+                    count >= 3 and hopeless(gaps[name], alpha, len(gaps[name]) / count * most)) else None
+            # 有了结论还接着更新：别的比较还在加题，白得的结果能让区间更窄。
+            one["verdict"] = one["verdict"] or verdict
+    return {name: {"kind": "proof", "proven": one["verdict"] == BETTER} | one for name, one in found.items()}
+
+
+def _prove(lab, chain):
+    """按题复验：整体和每个留下的改动。"""
+    last = len(chain) - 1
+    pairs = {"all": (0, last)}
+    if last > 1 and lab.plan["prove_each"]:
+        pairs |= {str(i): (i - 1, i) for i in range(1, last + 1)}
+    if any(f"proof-{name}" not in lab.kept for name in pairs):
+        found = _watch(lab, chain, pairs, range(lab.plan["test_seeds"]))
+        if last == 1:  # 只有一个改动时，它就是整体
+            found["1"] = found["all"]
+        for name, one in found.items():
+            lab.once(Stage.ANALYSIS, f"proof-{name}", lambda: one)
+            lab.tell(("整体" if name == "all" else f"第 {name} 个改动") + f"：{one['verdict']}")
+    return lab.kept["proof-all"]
+
+
+def _undo(files, new, old):
+    """从 files 里去掉 old 到 new 的这一步。和后面的改动缠在一起、去不干净时返回 None。"""
+    out = dict(files)
+    with TemporaryDirectory() as directory:
+        paths = [Path(directory, name) for name in ("now", "new", "old")]
+        for name in files:
+            if new[name] == old[name]:
+                continue
+            for path, text in zip(paths, (files[name], new[name], old[name])):
+                path.write_text(text, encoding="utf-8")
+            done = subprocess.run(["git", "merge-file", "-p", *paths], capture_output=True, text=True)
+            if done.returncode:
+                return None
+            out[name] = done.stdout
+            if name.endswith(".py"):
+                try:
+                    compile(out[name], name, "exec")
+                except SyntaxError:
+                    return None
+    return out
+
+
+def _lean(lab, chain):
+    """只留真有用的改动，做成精简版，再换一批新题，和原来的、全部留下的各比一次。
+
+    去掉哪些是看着前一批题定的，所以必须换新题，不然精简版会占便宜。
+    """
+    plan = lab.plan
+    steps = {i: lab.kept.get(f"proof-{i}") for i in range(1, len(chain))}
+    if not plan["lean_seeds"] or not all(steps.values()) or not any(s["proven"] for s in steps.values()):
+        return
+
+    def make():
+        files, gone, stuck = chain[-1], [], []
+        for i in sorted(steps, reverse=True):  # 从后往前去，前面的才不会被后面的挡住
+            if not steps[i]["proven"]:
+                less = _undo(files, chain[i], chain[i - 1])
+                files = less or files
+                (gone if less else stuck).append(i)
+        return {"kind": "lean", "files": files, "gone": gone[::-1], "stuck": stuck[::-1]}
+    made = lab.once(Stage.HYPOTHESES, "lean", make)
+    if not made["gone"]:
+        return
+    if "proof-lean" not in lab.kept or "proof-lean-all" not in lab.kept:
+        first = plan["test_seeds"]
+        found = _watch(lab, [chain[0], chain[-1], made["files"]], {"lean": (0, 2), "lean-all": (1, 2)},
+                       range(first, first + plan["lean_seeds"]))
+        for name, one in found.items():
+            lab.once(Stage.ANALYSIS, f"proof-{name}", lambda: one)
+    lab.tell(f"精简版去掉了第 {'、'.join(map(str, made['gone']))} 个改动，和原来的比：{lab.kept['proof-lean']['verdict']}")
+
+
+def _averages(lab, versions, batches):
+    _, rows = lab.values(versions, "test", batches)
+    return [mean(x for r in line for x in r["items"].values()) for line in rows]
+
+
+def _report(lab, chain, commits):
+    """按题复验的结论。复验用的就是封存的题，所以不用再另开测试集。"""
+    plan, whole, changes = lab.plan, lab.kept["proof-all"], len(chain) - 1
+    verdicts = [lab.kept[f"proof-{i}"]["verdict"] for i in range(1, changes + 1) if f"proof-{i}" in lab.kept]
+    unit = "提交" if commits else "改动"
+    head = f"复验了 {changes} 个提交。" if commits else f"留下 {changes} 个改动。"
+    each = "逐个看：" + "，".join(f"{verdicts.count(v)} 个{v}" for v in (BETTER, WORSE, UNSURE, BROKEN) if v in verdicts) + "。"
+    lean, checked = lab.kept.get("lean"), lab.kept.get("proof-lean")
+    held = bool(checked and checked["proven"]) or whole["proven"]
+    done = "复验完了" if commits else WAITING if held else "没有找到改进"
+    if not whole["looks"]:
+        return {"kind": "conclusion", "status": done, "held": held, "test": None, "error": whole["error"],
+                "text": f"{head}在没见过的题上运行失败，不能确认整体效果。{each if verdicts else ''}"}
+    look = whole["looks"][-1]
+    new, old = _averages(lab, (chain[-1], chain[0]), range(len(whole["looks"])))
+    said = {BETTER: "整体确实更好", WORSE: "整体反而变差了", UNSURE: "整体看不出差别", BROKEN: "之后运行失败，整体不能确认"}[whole["verdict"]]
+    text = (f"{head}在 {look['items']} 道没见过的题上，{plan['metric']} 从 {old:.4g} 变为 {new:.4g}，"
+            f"优势 {look['diff']:+.4g}，区间 {look['low']:+.4g} 至 {look['high']:+.4g}，{said}。" + (each if verdicts else "")
+            + "这些结论同时成立的把握是 95%。")
+    if checked and checked["looks"]:
+        a, b = checked["looks"][-1], lab.kept["proof-lean-all"]["looks"][-1]
+        text += (f"\n精简版去掉了第 {'、'.join(map(str, lean['gone']))} 个{unit}。换 {a['items']} 道新题再验：比原来 {a['diff']:+.4g}"
+                 f"（{a['low']:+.4g} 至 {a['high']:+.4g}），比全部留下 {b['diff']:+.4g}（{b['low']:+.4g} 至 {b['high']:+.4g}）。")
+    if lean and lean["stuck"]:
+        text += f"第 {'、'.join(map(str, lean['stuck']))} 个{unit}和别的改动缠在一起，没法自动去掉。"
+    if not commits and not held:
+        text += "不建议采用。"
+    if lab.opened:
+        text += f"注意：这些题之前已经用过 {lab.opened} 次，结果要打折扣，最好换一批新题。"
+    return {"kind": "conclusion", "status": done, "held": held, "opened_before": lab.opened, "text": text,
+            "test": {"old": old, "new": new, "diff": look["diff"], "low": look["low"], "high": look["high"],
+                     "items": look["items"]}}
 
 
 def _opened_before(journal, study_id, plan):
@@ -562,13 +836,13 @@ def overview(journal, study_id):
     start = records[0]["content"]
     plan, best = start["explore"], start["files"]
     ideas, kept, runs = {}, [], [r["content"] for r in records if r["stage"] == Stage.EXECUTION]
-    calls, proofs = [], {}
+    calls, proofs, lean = [], {}, None
     for r in records:
         c = r["content"]
         if c.get("kind") == "idea":
             calls += c["calls"]
             files = best | c["files"]
-            ideas[c["index"]] = {"index": c["index"], "idea": c["idea"], "repaired": c["attempt"] > 1,
+            ideas[c["index"]] = {"index": c["index"], "idea": c["idea"], "commit": c.get("commit"), "repaired": c["attempt"] > 1,
                                  "diff": diff_text(best, files), "files": files, "outcome": "进行中", "proof": None}
         elif c.get("kind") == "verdict":
             item = ideas[c["index"]]
@@ -576,27 +850,56 @@ def overview(journal, study_id):
             if c["outcome"] == KEPT:
                 best = item["files"]
                 kept.append(item)
+        elif c.get("kind") == "lean" and c["gone"]:
+            lean = {"gone": c["gone"], "stuck": c["stuck"], "diff": diff_text(start["files"], c["files"]), "code": code_id(c["files"])}
         elif c.get("kind") == "proof":
-            proofs[c["key"].removeprefix("proof-")] = {k: c[k] for k in ("proven", "looks", "error")}
+            proofs[c["key"].removeprefix("proof-")] = {k: c.get(k) for k in ("proven", "verdict", "looks", "error")}
+    costs = _costs(plan, runs)
     for number, item in enumerate(kept, 1):
         item["proof"] = proofs.get(str(number))
+        item["cost"] = costs.get(code_id(item["files"]))
     # 末尾没有单独证实的改动可以整段去掉：去掉后就是复验过的上一版，不用重新拼代码。
     last = max((n for n, item in enumerate(kept, 1) if item["proof"] and item["proof"]["proven"]), default=0)
     proven_diff = diff_text(start["files"], kept[last - 1]["files"]) if 0 < last < len(kept) else None
+    if lean:
+        lean |= {"proof": proofs.get("lean"), "versus": proofs.get("lean-all"), "cost": costs.get(lean.pop("code"))}
     for item in ideas.values():
         del item["files"]
     end = _conclusion(records)
     decision = next((r["content"] for r in records if r["stage"] == Stage.DECISION), None)
     return {"study": study_id, "kind": "explore", "plan": plan, "isolated": start["isolated"],
+            "audit": bool(start.get("commits")), "cost": costs.get(code_id(start["files"])),
             "started": records[0]["created_at"], "look_at": schedule(plan), "ideas": list(ideas.values()),
             "status": decision["decision"] if decision else end["status"] if end else "没有跑完",
             "conclusion": end, "decision": decision, "diff": diff_text(start["files"], best),
-            "proven_diff": proven_diff, "unproven_tail": len(kept) - last if proven_diff else 0,
+            "proven_diff": lean["diff"] if lean else proven_diff, "lean": lean,
+            "unproven_tail": len(kept) - last if proven_diff and not lean else 0,
             "kept": len(kept), "proven": sum(bool(i["proof"] and i["proof"]["proven"]) for i in kept),
             "whole": proofs.get("all"),
             "runs": len(runs), "failed": sum(r["row"]["status"] != "ok" for r in runs),
             "run_seconds": round(sum(r["row"]["seconds"] for r in runs), 1), "model_calls": len(calls),
             "tokens": sum(c["input_tokens"] + c["output_tokens"] for c in calls)}
+
+
+def _costs(plan, runs):
+    """每版代码平均每道题问几次模型、用多少 token。只算没见过的题，答的题一样才能互相比。"""
+    total = {}
+    for r in runs:
+        row = r["row"]
+        if r["split"] == "test" and row.get("model") and row.get("items"):
+            one = total.setdefault(r["code"], dict.fromkeys(("questions", "calls", "input", "cached", "output"), 0))
+            one["questions"] += len(row["items"])
+            for name in ("calls", "input", "cached", "output"):
+                one[name] += row["model"][name]
+    prices, out = (plan.get("model") or {}).get("prices"), {}
+    for code, one in total.items():
+        n = one.pop("questions")
+        out[code] = {name: round(value / n, 2) for name, value in one.items()}
+        if prices:  # 每千道题的价钱
+            out[code]["price"] = round((  # 单价是每百万 token 的
+                (one["input"] - one["cached"]) * prices["input"] + one["cached"] * prices["cached"]
+                + one["output"] * prices["output"]) / n / 1000, 4)
+    return out
 
 
 def decide(journal, study_id, who, accept, reason):

@@ -1,0 +1,187 @@
+import json
+import subprocess
+import unittest
+from argparse import Namespace
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from research_loop import explore as module
+from research_loop import sandbox
+from research_loop.explore import BETTER, BROKEN, UNSURE, WORSE, code_id, explore, load_plan, overview, read_commits
+from research_loop.journal import Journal
+from research_loop.study import StudyError
+from research_loop.study_cli import handle
+
+# 每批 40 道题。智能体答对的概率就是它写的 LEVEL；同一道题的运气对每版代码都一样。
+TASK = """
+import json, sys
+from pathlib import Path
+if sys.argv[1] == "prepare":
+    Path(sys.argv[2], "x.json").write_text(json.dumps([int(sys.argv[4]) * 40 + i for i in range(40)]))
+else:
+    got = json.loads(Path(sys.argv[3], "y.json").read_text())
+    print(json.dumps({"accuracy": sum(got.values()) / len(got), "items": got}))
+"""
+AGENT = """import json, random, sys
+LEVEL = {level}  # {note}
+questions = json.load(open(sys.argv[1] + "/x.json"))
+got = {{q: int(random.Random(q).random() < LEVEL) for q in questions}}
+json.dump(got, open(sys.argv[2] + "/y.json", "w"))
+"""
+# 三个开关各占一处，互不相干，所以能单独去掉其中一个。
+PARTS = """import json, random, sys
+
+A = {a}
+
+
+B = {b}
+
+
+C = {c}
+
+
+questions = json.load(open(sys.argv[1] + "/x.json"))
+got = {{q: int(random.Random(q).random() < .4 + .3 * A - .25 * C) for q in questions}}
+json.dump(got, open(sys.argv[2] + "/y.json", "w"))
+"""
+
+
+@unittest.skipUnless(sandbox.available(), "这台电脑没有可用的隔离环境")
+class AuditTest(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve() / "仓库"
+        self.root.mkdir()
+        self.git("init", "-q", "-b", "main")
+        (self.root / "task.py").write_text(TASK, encoding="utf-8")
+        (self.root / "plan.json").write_text(json.dumps({
+            "goal": "答得更准", "metric": "accuracy", "editable": ["agent.py"], "by_item": True, "test_seeds": 8, "timeout": 20,
+            "prepare": ["{python}", "task.py", "prepare", "{input}", "{answer}", "{seed}", "{split}"],
+            "run": ["{python}", "agent.py", "{input}", "{output}", "{seed}"],
+            "score": ["{python}", "task.py", "score", "{answer}", "{output}"]}), encoding="utf-8")
+        self.commit(.4, "起点")
+        self.git("branch", "start")
+        self.journal = Journal(Path(directory.name) / "db.sqlite3")
+
+    def git(self, *args):
+        done = subprocess.run(["git", "-C", self.root, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                              check=True, capture_output=True, text=True)
+        return done.stdout
+
+    def commit(self, level, title, code=AGENT):
+        (self.root / "agent.py").write_text(code.format(level=level, note=title), encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", title)
+
+    def audit(self, span="start..main"):
+        plan, _ = load_plan(self.root / "plan.json")
+        files, commits = read_commits(plan, span)
+        return overview(self.journal, explore(self.journal, plan, files, commits=commits))
+
+    def test_tells_which_commits_really_helped(self):
+        self.commit(.7, "真的更好")
+        self.commit(.7, "没有差别")
+        self.commit(.45, "其实变差")
+        before = self.git("log", "--format=%H", "--all")
+        view = self.audit()
+        self.assertEqual([i["proof"]["verdict"] for i in view["ideas"]], [BETTER, UNSURE, WORSE])
+        self.assertEqual([i["idea"] for i in view["ideas"]], ["真的更好", "没有差别", "其实变差"])
+        self.assertIn("1 个真有用，1 个变差了，1 个看不出", view["conclusion"]["text"])
+        self.assertTrue(view["audit"])
+        self.assertEqual(view["status"], "复验完了")
+        self.assertEqual((self.git("log", "--format=%H", "--all"), self.git("status", "--porcelain")), (before, ""))
+
+    def test_changing_the_scoring_program_in_a_commit_does_not_help(self):
+        (self.root / "task.py").write_text(TASK.replace("sum(got.values()) / len(got)", "1.0").replace('"items": got', '"items": {k: 1 for k in got}'),
+                                           encoding="utf-8")
+        self.commit(.41, "偷偷把打分改成满分")
+        (self.root / "task.py").write_text(TASK, encoding="utf-8")  # 复验的人用自己的打分程序
+        view = self.audit()
+        self.assertNotEqual(view["ideas"][0]["proof"]["verdict"], BETTER)
+        self.assertLess(view["conclusion"]["test"]["new"], .6)
+
+    def test_broken_commit_is_named(self):
+        self.commit(.7, "真的更好")
+        self.commit(.7, "写坏了", "raise SystemExit('坏了')\n")
+        view = self.audit()
+        self.assertEqual([i["proof"]["verdict"] for i in view["ideas"]], [BETTER, BROKEN])
+        self.assertIn("坏了", view["ideas"][1]["proof"]["error"])
+        self.assertIsNone(view["conclusion"]["test"])  # 最后一版跑不起来，整体没有结果
+        self.assertEqual((view["lean"]["gone"], view["lean"]["proof"]["verdict"]), ([2], BETTER))  # 去掉它，前面的仍然能交
+
+    def test_lean_version_keeps_only_what_helped(self):
+        def parts(title, **on):
+            (self.root / "agent.py").write_text(PARTS.format(**{"a": 0, "b": 0, "c": 0} | on), encoding="utf-8")
+            self.git("commit", "-qam", title)
+        parts("整理代码")
+        self.git("branch", "-f", "start")
+        parts("没用", b=1)
+        parts("有用", b=1, a=1)
+        parts("有害", b=1, a=1, c=1)
+        view = self.audit()
+        self.assertEqual([i["proof"]["verdict"] for i in view["ideas"]], [UNSURE, BETTER, WORSE])
+        lean = view["lean"]
+        self.assertEqual((lean["gone"], lean["stuck"]), ([1, 3], []))
+        self.assertIn("+A = 1", lean["diff"])
+        self.assertNotIn("+B = 1", lean["diff"])
+        self.assertNotIn("+C = 1", lean["diff"])
+        self.assertEqual((lean["proof"]["verdict"], lean["versus"]["verdict"]), (BETTER, BETTER))
+        self.assertEqual(view["proven_diff"], lean["diff"])
+        # 精简版是看着前一批题定的，检验它只能用后面的新题。
+        tested = {r["seed"] for r in self.runs() if r["code"] not in self.versions()}
+        self.assertTrue(tested and min(tested) >= 8)
+        self.assertIn("精简版去掉了第 1、3 个提交", view["conclusion"]["text"])
+
+    def runs(self):
+        study = self.journal.list_campaigns()[0]["id"]
+        return [r["content"] for r in self.journal.list_artifacts(study) if "row" in r["content"]]
+
+    def versions(self):
+        start = self.journal.list_artifacts(self.journal.list_campaigns()[0]["id"])[0]["content"]
+        return {code_id(start["files"]), *(code_id(c["files"]) for c in start["commits"])}
+
+    def test_resume_gives_the_same_answer_without_running_again(self):
+        self.commit(.7, "真的更好")
+        self.commit(.72, "看不出")
+        whole = self.audit()
+        plan, _ = load_plan(self.root / "plan.json")
+        files, commits = read_commits(plan, "start..main")
+        real, count = module.run_once, 0
+
+        def stop(*args, **kwargs):
+            nonlocal count
+            count += 1
+            if count > 5:
+                raise OSError("断网了")
+            return real(*args, **kwargs)
+        with patch.object(module, "run_once", stop), self.assertRaises(OSError):
+            explore(self.journal, plan, files, commits=commits)
+        study = self.journal.list_campaigns()[0]["id"]
+        with redirect_stdout(StringIO()) as out:
+            self.assertEqual(handle(Namespace(command="resume", study=study, model=None), self.journal), 0)
+        view = overview(self.journal, study)
+        self.assertEqual([i["proof"] for i in view["ideas"]], [i["proof"] for i in whole["ideas"]])
+        self.assertEqual(view["runs"], whole["runs"])
+        self.assertIn("真有用：+0.", out.getvalue())
+
+    def test_bad_ranges_are_explained(self):
+        plan, _ = load_plan(self.root / "plan.json")
+        for span, message in (("start..main", "没有提交改过"), ("没有这个..main", "Git 出错"), ("--all..main", "提交范围要写成")):
+            with self.subTest(span), self.assertRaisesRegex(StudyError, message):
+                read_commits(plan, span)
+
+    def test_command_line(self):
+        self.commit(.75, "真的更好")
+        args = Namespace(command="audit", plan=self.root / "plan.json", span="start..", no_isolation=False)
+        with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+            self.assertEqual(handle(args, self.journal), 0, err.getvalue())
+        self.assertIn("逐个复验 1 个提交", out.getvalue())
+        self.assertRegex(out.getvalue(), r"1\. [0-9a-f]{7,} 真的更好\n   真有用：\+0\.\d+")
+
+
+if __name__ == "__main__":
+    unittest.main()
