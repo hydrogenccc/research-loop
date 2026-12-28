@@ -138,6 +138,18 @@ class TableTest(unittest.TestCase):
             with self.subTest(message):
                 self.assertIn(message, run_once(*self.plan(code), "dev", 0, isolated=False)["error"])
 
+    def test_missing_budget_is_pointed_out_before_anything_runs(self):
+        (self.root / ".env").touch()
+        args = Namespace(command="explore", plan=self.root / "plan.json", no_isolation=False)
+        for more, count in (({}, 1), ({"budget": 1, "prices": {"input": 1, "cached": 1, "output": 1}}, 0)):
+            self.plan(model={"name": "small", "key": "FAKE_KEY"} | more)
+            with (self.subTest(more), patch.dict(os.environ, {"FAKE_KEY": "k", "RESEARCH_MODEL_ENV": str(self.root / ".env")}),
+                  patch("research_loop.explore.explore", side_effect=StudyError("到这里就够了")),
+                  redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err):
+                self.assertEqual(handle(args, self.journal), 2)
+                self.assertIn("到这里就够了", err.getvalue())
+                self.assertEqual(out.getvalue().count("没有写 budget"), count)
+
     def test_problems_are_explained(self):
         (self.root / "empty.csv").write_text("question,answer\n" + "q,\n" * 200, encoding="utf-8")
         (self.root / "gbk.csv").write_text("question,answer\n" + "问题,答案\n" * 200, encoding="gbk")

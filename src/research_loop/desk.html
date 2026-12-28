@@ -160,7 +160,7 @@ function exploration(v) {
   let before = v.cost;
   const price = c => c && (c.price ?? c.input + c.output);
   kept.forEach(i => { i.times = price(i.cost) / price(before); before = i.cost || before; });
-  const found = i => i.proof?.verdict && i.proof.looks.length > 0 && h("p", {class: "small"}, `${i.proof.looks.at(-1).items} 道没见过的题上，差距 ${num(last(i.proof).diff)}，区间 ${num(last(i.proof).low)} 至 ${num(last(i.proof).high)}。`,
+  const found = i => i.proof?.verdict && i.proof.looks.length > 0 && h("p", {class: "small"}, `${i.proof.looks.at(-1).items} 道没见过的题上，${last(i.proof).changed == null ? "" : last(i.proof).changed ? `${last(i.proof).changed} 道的得分变了，` : "得分全都没变，"}差距 ${num(last(i.proof).diff)}，区间 ${num(last(i.proof).low)} 至 ${num(last(i.proof).high)}。`,
     i.cost && `平均每题问 ${num(i.cost.calls)} 次模型、用 ${Math.round(i.cost.input + i.cost.output)} 个 token` + (i.times ? `，费用是上一版的 ${num(Math.round(i.times * 100) / 100)} 倍。` : "。"));
   return h("div", {class: "card"}, h("p", {class: "small muted", style: "margin:0"}, `${v.audit ? "提交复验" : "探索"} · ${p.metric}，${lower ? "越低越好" : "越高越好"}`), h("h1", {}, p.goal),
     end ? h("p", {}, end.held ? h("strong", {class: "ok"}, "有改进") : h("strong", {class: "warn"}, "held" in end ? "不能确认有改进" : "没有找到改进"))

@@ -85,7 +85,12 @@ def _found(proof, cost, before):
     if not proof["looks"]:
         return f"{said}：{(proof['error'] or '')[:200]}"
     look = proof["looks"][-1]
-    count = f"{look['items']} 道题" if "items" in look else f"{look['seeds']} 个种子"
+    if "items" not in look:
+        count = f"{look['seeds']} 个种子"
+    elif look.get("changed"):
+        count = f"{look['items']} 道题里 {look['changed']} 道的得分变了"
+    else:
+        count = f"{look['items']} 道题" + ("的得分全都没变" if "changed" in look else "")
     text = f"{said}：{look['diff']:+.3f}（{look['low']:+.3f} 至 {look['high']:+.3f}），{count}"
     if times := cost_change(cost, before):
         text += f"，费用是上一版的 {times:.2g} 倍"
@@ -155,6 +160,8 @@ def handle(args, journal):
                     raise StudyError(str(error)) from error
             if not past and plan["questions"]:
                 tell(about(plan))
+            if not past and plan["model"] and "budget" not in plan["model"]:
+                tell("注意：计划里没有写 budget，问模型的花费没有上限。")
             who = f"你指定的智能体（{' '.join(agent)[:60]}…）" if agent else "DeepSeek"
             if args.command == "audit":
                 files, commits = exploring.read_commits(plan, args.span)

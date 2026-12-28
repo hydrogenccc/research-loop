@@ -736,7 +736,7 @@ def _watch(lab, versions, pairs, batches, full=()):
                     was = one["looks"][-1]
                     if max(low, was["low"]) <= min(high, was["high"]):
                         low, high = max(low, was["low"]), min(high, was["high"])
-                one["looks"].append({"items": len(gaps[name]), "diff": diff, "low": low, "high": high,
+                one["looks"].append({"items": len(gaps[name]), "changed": sum(1 for g in gaps[name] if g), "diff": diff, "low": low, "high": high,
                                      "level": round(100 - 100 * alpha, 3)})
                 early = name not in full and count >= 3 and hopeless(gaps[name], alpha, len(gaps[name]) / count * most)
                 verdict = (None if name in full and count < most else
