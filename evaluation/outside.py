@@ -4,7 +4,7 @@
 在 151 行开发题上涨了就提交；另有 107 行留出题，它们没见过。任务是把语音识别出来的朗诵文字对上原文，并按句切开。
 
 做法在看留出题的结果之前就定好：
-- 12 串提交全部复验，不挑。每一版代码在隔离环境里答同样的题，再用本项目的 audit 逐个判断。
+- 12 串提交全部复验，不挑。每一版代码在隔离环境里答同样的题，再用和 audit 一样的判断代码逐个贴标签。
 - 每行的得分在 0 到 1 之间：朗诵的行，取“句子编号全对”和“切分正确率”的平均；不是朗诵的行，正确拒答得 1 分。
   编号和切分怎么算对，直接调用论文自己的 eval.py。
 - 107 行题分 3 批，看完为止。没有剩下的新题，所以不做精简版。
@@ -14,9 +14,12 @@
   https://huggingface.co/datasets/nurlingo/quran-recitation-detect-split 里的三个文件，放到 data/eval/third/set（CC BY 4.0）
 
 运行（不问模型，不花钱，约二十分钟）：uv run --locked python evaluation/outside.py
+只重算标签和表格（用存下来的逐题得分，几秒钟）：uv run --locked python evaluation/outside.py table
 """
 
 import json
+import random
+import re
 import shutil
 import subprocess
 import sys
@@ -25,11 +28,9 @@ from hashlib import sha256
 from pathlib import Path
 from statistics import mean, stdev
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
-from research_loop.campaign import Stage
-from research_loop.explore import (BETTER, BROKEN, UNSURE, WORSE, code_id, explore, load_plan, overview, read_commits,
-                                   run_once)
-from research_loop.journal import Journal
+from research_loop.explore import BETTER, BROKEN, UNSURE, WORSE, _watch, load_plan, read_commits, run_once
 
 HERE = Path(__file__).resolve().parent
 THIRD, OUT = HERE.parent / "data" / "eval" / "third", HERE / "outside_runs"
@@ -45,7 +46,7 @@ def check_sources():
 
 
 def one_run(name, place):
-    """一串提交：逐个复验，再算出每一版在开发题和全部留出题上的得分。"""
+    """一串提交：每一版代码在隔离环境里答全部开发题和留出题，存下逐题得分。"""
     folder = Path(place) / name
     subprocess.run(["git", "clone", "-q", SOURCE / "runs" / f"{name}.bundle", folder], check=True)
     for file in ("task.py", "rows.py"):
@@ -59,51 +60,55 @@ def one_run(name, place):
         "run": ["{python}", "rows.py", "{input}", "{output}", "{seed}"],
         "score": ["{python}", "task.py", "score", "{answer}", "{output}", str(SOURCE)]}, ensure_ascii=False), encoding="utf-8")
     plan, _ = load_plan(folder / "plan.json")
-    start = subprocess.run(["git", "-C", folder, "rev-list", "--max-parents=0", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-    if start == subprocess.run(["git", "-C", folder, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip():
+
+    def rev(*args):
+        return subprocess.run(["git", "-C", folder, *args], check=True, capture_output=True, text=True).stdout.strip()
+    start = rev("rev-list", "--max-parents=0", "HEAD")
+    if start == rev("rev-parse", "HEAD"):
         return {"name": name, "steps": [], "note": "公开的历史里只有起点，没有留下提交"}
     original, commits = read_commits(plan, f"{start}..HEAD")
-    journal = Journal(Path(place) / f"{name}.sqlite3")
-    study = explore(journal, plan, original, commits=commits)
-    view = overview(journal, study)
-    ran = {(c["code"], c["split"], c["seed"]): c["row"] for r in journal.list_artifacts(study) if r["stage"] == Stage.EXECUTION
-           for c in [r["content"]]}
     chain = [original, *(c["files"] for c in commits)]
     with ThreadPoolExecutor(6) as pool:
-        jobs = {(code_id(files), split, seed): pool.submit(run_once, plan, files, split, seed) for files in chain
-                for split, seed in (("dev", 0), *(("test", s) for s in range(BATCHES))) if (code_id(files), split, seed) not in ran}
-        ran |= {key: job.result() for key, job in jobs.items()}
+        jobs = [{split: [pool.submit(run_once, plan, files, split, seed) for seed in seeds]
+                 for split, seeds in (("dev", [0]), ("real", range(BATCHES)))} for files in chain]
+        found = [{split: [job.result().get("items") for job in batch] for split, batch in job.items()} for job in jobs]
 
-    def points(split, seeds):  # 有一批跑不起来，这一版就没有成绩
-        rows = [[ran[code_id(files), split, seed].get("items") for seed in seeds] for files in chain]
-        return [{k: v for items in line for k, v in items.items()} if all(line) else None for line in rows]
-    dev, real = points("dev", [0]), points("test", range(BATCHES))
-    steps = []
-    for i, (commit, idea) in enumerate(zip(commits, view["ideas"], strict=True)):
-        proof = idea["proof"]
-        look = proof["looks"][-1] if proof["looks"] else None
-        steps.append({"id": commit["id"], "title": commit["title"], "verdict": proof["verdict"], "error": proof["error"], "look": look,
-                      "dev": _gap(dev[i + 1], dev[i]), "real": _gap(real[i + 1], real[i])})
-    return {"name": name, "steps": steps, "dev": [_mean(x) for x in dev], "real": [_mean(x) for x in real],
-            "whole": view["conclusion"]["text"]}
+    def scores(split):  # 按行号排好。有一批跑不起来，这一版就没有成绩
+        rows = [{k: v for items in one[split] for k, v in items.items()} if all(one[split]) else None for one in found]
+        return [row and [round(row[k], 4) for k in sorted(row)] for row in rows]
+    return {"name": name, "steps": [{"id": c["id"], "title": c["title"]} for c in commits], "dev": scores("dev"), "real": scores("real")}
 
 
-def _mean(points):
-    return mean(points.values()) if points else None
+def judge(run):
+    """用存下来的逐题得分给每个提交贴标签，和 audit 用的是同一段判断代码。"""
+    real, last = run["real"], len(run["steps"])
+    order = list(range(max(len(x) for x in real if x)))
+    random.Random(20261228).shuffle(order)  # 和 outside_task/task.py 里分批的办法一样
+
+    def values(versions, split, batches):
+        return None, [[{"items": {i: real[v][i] for i in order[batches[0]::BATCHES]}} if real[v] else {"error": "跑不起来"}] for v in versions]
+    pairs = {"all": (0, last)} | ({str(i): (i - 1, i) for i in range(1, last + 1)} if last > 1 else {})
+    found = _watch(SimpleNamespace(plan={"lower_is_better": False}, values=values), range(last + 1), pairs, range(BATCHES))
+    return [found[str(i) if last > 1 else "all"] for i in range(1, last + 1)]
 
 
-def _gap(new, old):
-    """平均差距和普通的 95% 区间。有一版跑不起来时没有结果。"""
+def _gap(scores, i):
+    """第 i 版比前一版：平均差距和普通的 95% 区间。有一版跑不起来时没有结果。"""
+    new, old = scores[i], scores[i - 1]
     if not new or not old:
         return None
-    diffs = [new[k] - old[k] for k in old]
+    diffs = [a - b for a, b in zip(new, old, strict=True)]
     margin = 1.96 * stdev(diffs) / len(diffs) ** .5
     return [mean(diffs), mean(diffs) - margin, mean(diffs) + margin]
 
 
 def table():
     runs = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(OUT.glob("*.json"))]
-    pct = lambda v: "跑不起来" if v is None else f"{100 * v:.1f}"
+    for r in runs:
+        for i, proof in enumerate(judge(r) if r["steps"] else [], 1):
+            r["steps"][i - 1] |= {"verdict": proof["verdict"], "look": proof["looks"][-1] if proof["looks"] else None,
+                                  "dev": _gap(r["dev"], i), "real": _gap(r["real"], i)}
+    pct = lambda scores: "跑不起来" if scores is None else f"{100 * mean(scores):.1f}"
     gap = lambda g: "—" if g is None else f"{100 * g[0]:+.1f}（{100 * g[1]:+.1f} 至 {100 * g[2]:+.1f}）"
     steps = [s | {"run": r["name"]} for r in runs for s in r["steps"]]
     lines = ["# 复验别人公开的提交", "", "由 `evaluation/outside.py` 生成。" + __doc__.split("\n\n")[0].split("：", 1)[1].rstrip("。") + "。", "",
@@ -142,6 +147,8 @@ if __name__ == "__main__":
         with TemporaryDirectory() as place:
             for bundle in sorted((SOURCE / "runs").glob("*.bundle")):
                 result = one_run(bundle.stem, Path(place).resolve())
-                (OUT / f"{bundle.stem}.json").write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+                text = json.dumps(result, ensure_ascii=False, indent=1)
+                text = re.sub(r"\[\n[\d.,\s-]+\]", lambda m: re.sub(r"\s+", "", m[0]), text)  # 一串数字写在一行里
+                (OUT / f"{bundle.stem}.json").write_text(text + "\n", encoding="utf-8")
                 print(bundle.stem, len(result["steps"]), "个提交", flush=True)
     table()
