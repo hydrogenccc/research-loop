@@ -174,7 +174,7 @@ class TableTest(unittest.TestCase):
         args = Namespace(command="audit", plan=self.root / "plan.json", span="HEAD~1..HEAD", no_isolation=False, untangle=False)
         with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
             self.assertEqual(handle(args, self.journal), 0, err.getvalue())
-        self.assertIn("80 道用来找改进，复验最多 240 道，精简版另用 80 道。大约能认出 12 个百分点以上的提升。", out.getvalue())
+        self.assertIn("80 道用来找改进，复验最多 240 道，精简版另用 80 道。大约能认出 10 个百分点以上的提升。", out.getvalue())
         self.assertIn("questions.csv 也在仓库里，写这些提交的 AI 可能见过答案", out.getvalue())
 
 

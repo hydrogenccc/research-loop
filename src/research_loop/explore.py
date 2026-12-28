@@ -708,14 +708,14 @@ def _confirm(lab, chain):
 def _watch(lab, versions, pairs, batches, full=()):
     """每版代码答同样的没见过的题，一批一批地加，直到每个比较都有结论，或者题用完。
 
-    pairs 是 {名字: (旧版, 新版)}，平分 ERROR_RATE，所以这些结论同时成立的把握是 95%，随时看、随时停都一样。
+    pairs 是 {名字: (旧版, 新版)}，平分 ERROR_RATE，所以这些结论同时成立的把握是 95%。batches 开跑前就定好，看了结果不能再加。
     full 里的比较要看差多少，不只是分好坏，所以总是做完所有题。
     """
     alpha, sign = ERROR_RATE / len(pairs), -1 if lab.plan["lower_is_better"] else 1
     found = {name: {"verdict": None, "looks": [], "error": None} for name in pairs}
     gaps, most = {name: [] for name in pairs}, len(batches)
     for count, batch in enumerate(batches, 1):
-        need = sorted({v for name, pair in pairs.items() if not found[name]["verdict"] for v in pair})
+        need = sorted({v for name, pair in pairs.items() if found[name]["verdict"] is None for v in pair})
         if not need:
             break
         _, rows = lab.values([versions[v] for v in need], "test", [batch])
@@ -731,7 +731,7 @@ def _watch(lab, versions, pairs, batches, full=()):
                 if set(a) != set(b):
                     raise StudyError("两版代码在同一批里答的题不一样，不能比较。同一个种子必须出同样的题")
                 gaps[name] += [round(sign * (a[item] - b[item]), 9) for item in b]
-                diff, low, high = bounds(gaps[name], alpha)
+                diff, low, high = bounds(gaps[name], alpha, done=count == most)
                 if one["looks"]:  # 每次看到的区间同时成立，所以取交集，只会越来越窄
                     was = one["looks"][-1]
                     if max(low, was["low"]) <= min(high, was["high"]):
@@ -741,8 +741,9 @@ def _watch(lab, versions, pairs, batches, full=()):
                 early = name not in full and count >= 3 and hopeless(gaps[name], alpha, len(gaps[name]) / count * most)
                 verdict = (None if name in full and count < most else
                            BETTER if low > 0 else WORSE if high < 0 else UNSURE if early or count == most else None)
-            # 有了结论还接着更新：别的比较还在加题，白得的结果能让区间更窄。
-            one["verdict"] = one["verdict"] or verdict
+            # 停了以后，别的比较还在加题，白得的结果接着用：区间会更窄，先前看不到希望的也可能认出来。
+            if one["verdict"] in (None, UNSURE):
+                one["verdict"] = verdict
     return {name: {"kind": "proof", "proven": one["verdict"] == BETTER} | one for name, one in found.items()}
 
 
@@ -900,12 +901,16 @@ def _report(lab, chain):
 
 
 def _opened_before(journal, study_id, plan, commits):
-    """同样的出题方式，测试集在别的探索里开过几次。看得越多，越可能碰巧通过。同样的提交重新复验不算。"""
+    """同样的出题方式，测试集在别的探索里开过几次。看得越多，越可能碰巧通过。
+
+    同样的提交、同样多的题重新复验不算，结果还是那一个。看完再加题就要算，因为题数应该事先定好。
+    """
     count = 0
     for item in journal.list_campaigns():
         records = journal.list_artifacts(item["id"]) if item["id"] != study_id else []
-        other = records[0]["content"].get("explore") if records else None
-        if commits and records and records[0]["content"].get("commits") == commits:
+        first = records[0]["content"] if records else {}
+        other = first.get("explore")
+        if commits and first.get("commits") == commits and other["test_seeds"] == plan["test_seeds"]:
             continue
         if other and all(other[k] == plan[k] for k in ("folder", "prepare", "locked")):
             count += any(r["content"].get("split") == "test" for r in records)

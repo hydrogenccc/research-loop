@@ -232,6 +232,14 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(view["runs"], whole["runs"])
         self.assertIn("真有用：+0.", out.getvalue())
 
+    def test_adding_questions_after_seeing_the_result_is_called_out(self):
+        self.commit(.7, "真的更好")
+        self.audit()
+        self.assertNotIn("之前已经用过", self.audit()["conclusion"]["text"])  # 同样多的题，结果还是那一个
+        plan = json.loads((self.root / "plan.json").read_text(encoding="utf-8"))
+        (self.root / "plan.json").write_text(json.dumps(plan | {"test_seeds": 10}), encoding="utf-8")
+        self.assertIn("这些题之前已经用过", self.audit()["conclusion"]["text"])
+
     def test_training_code_is_checked_by_seed(self):
         plan = json.loads((self.root / "plan.json").read_text(encoding="utf-8"))
         (self.root / "plan.json").write_text(json.dumps(plan | {"by_item": False, "first_seeds": 4, "max_seeds": 8, "test_seeds": 3}),

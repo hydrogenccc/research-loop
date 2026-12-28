@@ -8,7 +8,9 @@ import math
 import random
 import re
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 from hashlib import blake2b
+from itertools import product
 from pathlib import Path
 from statistics import NormalDist
 from unittest.mock import patch
@@ -16,7 +18,7 @@ from unittest.mock import patch
 from explore_sim import MemoryJournal
 
 from research_loop import explore as module
-from research_loop.evidence import bounds, hopeless
+from research_loop.evidence import EARLY, bounds, hopeless, last_look
 from research_loop.explore import BETTER, DEFAULTS, KEPT, UNSURE, WORSE, explore
 
 HERE = Path(__file__).parent
@@ -100,9 +102,9 @@ def one(rep, useful):
             "lean": (truth(lean) - START, truth(chain[-1]) - START) if lean else None, "questions": sum(sizes)}
 
 
-def peeking(ways, streams=1500, batches=20):
-    """两版其实一样好，每加 40 道题看一次，看到显著就停：各种看法下误报的比例。"""
-    z, wrong = NormalDist().inv_cdf(.975), dict.fromkeys(ways, 0)
+def peeking(streams=1500, batches=20):
+    """两版其实一样好，每加 40 道题看一次，看到显著就停：普通的区间和本项目的做法，误报的比例。"""
+    z, wrong = NormalDist().inv_cdf(.975), Counter()
     for s in range(streams):
         rng, plus, minus, hit = random.Random(s), 0, 0, set()
         for n in range(1, batches + 1):
@@ -113,49 +115,65 @@ def peeking(ways, streams=1500, batches=20):
             if abs(center) > z * math.sqrt(max((plus + minus) / total - center ** 2, 0) / total):
                 hit.add("naive")
             if n % 4 == 0 and "ours" not in hit:  # 每批都看也一样，这里少算几次省时间
-                _, low, high = bounds([1] * plus + [-1] * minus + [0] * (total - plus - minus), .05)
+                _, low, high = bounds(Counter({1: plus, -1: minus, 0: total - plus - minus}), .05, done=n == batches)
                 if low > 0 or high < 0:
                     hit.add("ours")
-        for name in hit:
-            wrong[name] += 1
-    return {name: count / streams for name, count in wrong.items()}
+        wrong.update(hit)
+    return {name: wrong[name] / streams for name in ("naive", "ours")}
 
 
-def early(gain, streams=250, most=480, alpha=.05 / 7):
-    """16% 的题两版答得不一样，差额是 gain。每 40 道题看一次，返回做满和提前停两种做法的 (认出来的比例, 平均答几道题)。"""
-    full, short = [0, 0], [0, 0]
+def power(job, streams=400, looks=12, alpha=.05 / 7):
+    """16% 的题两版答得不一样，差额是 gain，最多答 most 道题，分 12 批看。返回 (认出来的比例, 平均答几道题)。
+
+    save 为假时不留最后一次检验，也不提前停，全部错误率都用在随时可看的检验上，用来对比。
+    """
+    gain, most, save = job
+    found = asked = 0
     for s in range(streams):
-        rng, diffs, hit, stop = random.Random(f"{gain}|{s}"), [], None, None
-        while hit is None and len(diffs) < most:
-            for _ in range(40):
-                u = rng.random()
-                diffs.append(1 if u < .08 + gain / 2 else -1 if u < .16 else 0)
-            _, low, high = bounds(diffs, alpha)
-            if low > 0 or high < 0:
-                hit = len(diffs)
-            elif stop is None and len(diffs) >= 120 and hopeless(diffs, alpha, most):
-                stop = len(diffs)
-        full[0] += hit is not None
-        full[1] += hit or most
-        short[0] += hit is not None and stop is None
-        short[1] += stop or hit or most
-    return [(found / streams, asked / streams) for found, asked in (full, short)]
-
-
-def needed(gain, streams=100, most=6000, alpha=.05 / 7):
-    """不提前停，要多少道题才能认出这么大的提升。返回 (一半的时候够, 八成的时候够)。"""
-    stops = []
-    for s in range(streams):
-        rng, count = random.Random(f"needed|{gain}|{s}"), Counter()
-        while count.total() < most:
-            for _ in range(80):
+        rng, count = random.Random(f"{gain}|{most}|{s}"), Counter()
+        for look in range(1, looks + 1):
+            for _ in range(most // looks):
                 u = rng.random()
                 count[1 if u < .08 + gain / 2 else -1 if u < .16 else 0] += 1
-            if bounds(count, alpha)[1] > 0:
+            low = bounds(count, alpha, done=look == looks)[1] if save else bounds(count, alpha / EARLY)[1]
+            if low > 0 or save and look >= 3 and hopeless(count, alpha, most):
                 break
-        stops.append(count.total())
-    stops.sort()
-    return stops[streams // 2], stops[streams * 8 // 10]
+        found, asked = found + (low > 0), asked + count.total()
+    return found / streams, asked / streams
+
+
+def false_alarm(compared, most=1000):
+    """两版一样好时，变了的题里变好变坏各一半。对每种“变了几道题”，算最后一次检验误报的概率占允许值的几成，取最大的。"""
+    alpha, up, worst = .05 / compared * (1 - EARLY), 0, 0
+    for changed in range(1, most + 1):
+        while up <= changed and last_look(Counter({1: up, -1: changed - up}), alpha)[0] <= 0:
+            up += 1
+        term = math.exp(math.lgamma(changed + 1) - math.lgamma(up + 1) - math.lgamma(changed - up + 1) - changed * math.log(2)) if up <= changed else 0
+        chance = 0
+        for k in range(up, changed + 1):
+            chance, term = chance + term, term * (changed - k) / (k + 1)
+        worst = max(worst, chance / (alpha / 2))
+    return worst
+
+
+def missed(job):
+    """真实情况是“变好的题占 better、变坏的占 worse”时，最后一次检验的区间漏掉真实差距的概率占允许值的几成。
+
+    把 n 道题所有可能的结果加起来算，不靠随机。返回最大的一种：(几成, better, worse)。
+    """
+    n, compared = job
+    alpha, logs = .05 / compared * (1 - EARLY), [math.lgamma(k + 1) for k in range(n + 1)]
+    ends = {(up, down): last_look(Counter({1: up, -1: down, 0: n - up - down}), alpha) for up in range(n + 1) for down in range(n + 1 - up)}
+
+    def share(better, worse):
+        same, total = 1 - better - worse, 0
+        for (up, down), (low, high) in ends.items():
+            rest = n - up - down
+            if not low - 1e-9 <= better - worse <= high + 1e-9 and not (up and not better or down and not worse or rest and same < 1e-9):
+                total += math.exp(logs[n] - logs[up] - logs[down] - logs[rest] + sum(k * math.log(p) for k, p in ((up, better), (down, worse), (rest, same)) if k))
+        return total / alpha
+    rates = (0, 1 / n, 3 / n, 8 / n, .05, .1, .2, .3, .5, .7, .9)
+    return max((share(a, b), a, b) for a, b in product(rates, rates) if a >= b and a + b <= 1 + 1e-9)
 
 
 def table():
@@ -185,20 +203,29 @@ def table():
     each("精简版实际涨了 / 同一批全部留下时实际涨了", lambda r: (lambda x: " / ".join(
         f"{100 * sum(p[i] for p in x) / len(x):+.1f}" for i in (0, 1)) + " 个百分点" if x else "没有")([x["lean"] for x in r if x["lean"]]))
     each("复验平均每次答多少题", lambda r: f"{total(r, 'questions') / REPEATS:.0f}")
-    found = peeking(("naive", "ours"))
+    found, gains, sizes, few = peeking(), (0, .03, .05, .08, .12), (240, 480, 960, 1920), (1, 3, 7, 15, 30)
+    cells, cases = list(product(gains, sizes, (True,))) + [(gain, 480, False) for gain in gains], list(product((60, 120, 240), (1, 7, 20)))
+    with ProcessPoolExecutor() as pool:
+        seen, alarms, gaps = dict(zip(cells, pool.map(power, cells))), list(pool.map(false_alarm, few)), dict(zip(cases, pool.map(missed, cases)))
     lines += ["", "## 边加题边看结果", "",
               "两版其实一样好，每加 40 道题就看一次，最多 800 道，看到显著就停：", "",
               "| 看法 | 误报的比例 |", "|---|---|", f"| 普通的 95% 区间 | {found['naive']:.1%} |",
-              f"| 本项目用的区间 | {found['ours']:.1%} |",
-              "", "## 看不到希望就提前停", "",
-              "一共 7 个比较，两版有 16% 的题答得不一样，每个比较最多 480 道题。"
-              "真实差距就算比目前看到的大 1.5 倍标准误，做满也分不出好坏时，就不再加题：", "",
-              "| 实际提升 | 做满：认出来 / 平均答题 | 提前停：认出来 / 平均答题 |", "|---|---|---|"]
-    for gain in (0, .05, .08, .12):
-        lines.append(f"| {100 * gain:.0f} 个百分点 | " + " | ".join(f"{a:.0%} / {n:.0f}" for a, n in early(gain)) + " |")
-    lines += ["", "## 要出多少道题", "", "同样的条件，不提前停：", "",
-              "| 想认出的提升 | 一半的时候够 | 八成的时候够 |", "|---|---|---|"]
-    lines += [f"| {100 * gain:.0f} 个百分点 | {a} 道 | {b} 道 |" for gain in (.03, .05, .08, .12) for a, b in [needed(gain)]]
+              f"| 本项目的做法 | {found['ours']:.1%} |",
+              "", "## 多少道题能认出多大的提升", "",
+              "一共 7 个比较，两版有 16% 的题答得不一样，分 12 批看，看不到希望就提前停。每格是认出来的比例，括号里是平均答了几道题：", "",
+              "| 实际提升 | " + " | ".join(f"最多 {most} 道" for most in sizes) + " |", "|---" * (1 + len(sizes)) + "|"]
+    lines += [f"| {100 * gain:.0f} 个百分点 | " + " | ".join("{:.0%}（{:.0f}）".format(*seen[gain, most, True]) for most in sizes) + " |" for gain in gains]
+    lines += ["", "## 为什么要留一次到最后", "",
+              f"错误率分成两份：{EARLY:.0%} 给中途查看，其余留到事先定好的题全部答完时检验一次。"
+              "同样最多 480 道题，和全部用在随时可看的检验上相比（后者还没有提前停，答的题更多）：", "",
+              "| 实际提升 | 全部用在随时可看的检验上 | 留一次到最后 |", "|---|---|---|"]
+    lines += [f"| {100 * gain:.0f} 个百分点 | {seen[gain, 480, False][0]:.0%} | {seen[gain, 480, True][0]:.0%} |" for gain in gains]
+    top, better, worse = max(gaps.values())
+    lines += ["", "## 最后一次检验，逐个核算", "", "不靠随机数，把所有可能的结果加起来算：", "",
+              f"- 两版一样好时，误报的概率最多是允许值的 {max(alarms):.1%}。算了 1 到 1000 道题变了、{few[0]} 到 {few[-1]} 个比较的每一种。",
+              f"- 区间漏掉真实差距的概率，最多是允许值的 {top:.0%}（{100 * better:.0f}% 的题变好、{100 * worse:.0f}% 的题变坏时）。"
+              f"算了 60、120、240 道题，1、7、20 个比较，变好和变坏的比例从 0 到 90%。",
+              "- 只用于每道题非对即错的打分。得分带小数时全部用随时可看的检验，会保守一些。"]
     lines.append("")
     return "\n".join(lines)
 

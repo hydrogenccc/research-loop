@@ -20,8 +20,9 @@ from pathlib import Path
 from statistics import mean, pstdev
 
 from research_loop.campaign import Artifact, Stage
-from research_loop.explore import (BETTER, BROKEN, KEPT, UNSURE, WORSE, Lab, _search, code_id, deepseek_propose, diff_text, explore,
-                                   load_plan, overview, read_commits)
+from research_loop.evidence import EARLY, bounds
+from research_loop.explore import (BETTER, BROKEN, ERROR_RATE, KEPT, UNSURE, WORSE, Lab, _search, code_id, deepseek_propose, diff_text,
+                                   explore, load_plan, overview, read_commits)
 from research_loop.gate import price
 from research_loop.journal import Journal
 
@@ -29,7 +30,10 @@ HERE = Path(__file__).resolve().parent
 WORK, RUNS, TASK_FILES = HERE.parent / "data" / "eval" / "agent_loops", HERE / "agent_runs", HERE / "agent_tasks"
 PRICES = {"input": 1, "cached": 0.02, "output": 4}  # deepseek-flash 半价时段，元/百万 token
 IDEAS = 12
-GROUPS = [("search", 1), ("search", 2), ("search", 3), ("search", 4), ("intent", 1), ("sql", 1)]
+# 第一批用的检验随时可看；第二批多留了一次到最后，见 AGENT_LOOPS_PLAN.md
+FIRST = [("search", 1), ("search", 2), ("search", 3), ("search", 4), ("intent", 1), ("sql", 1)]
+SECOND = [("search", 5), ("search", 6), ("search", 7), ("search", 8), ("search", 9), ("search", 10), ("intent", 2), ("sql", 2)]
+GROUPS = FIRST + SECOND
 TASKS = {
     "search": {
         "title": "检索",
@@ -43,7 +47,7 @@ TASKS = {
         "context": "agent.py 里的 answer(text, labels, examples, ask) 判断一条英文客户提问属于 77 种意图里的哪一种，返回意图名，"
                    "要和 labels 里的写法完全一样。examples 是 400 条带答案的提问。ask(提示词, **选项) 返回模型的回答，"
                    "默认 temperature 为 0。平均每条最多问 2 次模型，每次回答最多 60 个 token。只用 Python 标准库。",
-        "longest": 60, "most": 3.5, "test_seeds": 12, "lean_seeds": 5, "truth": 6},
+        "longest": 60, "most": 2.5, "test_seeds": 12, "lean_seeds": 5, "truth": 6},
     "sql": {
         "title": "问数",
         "goal": "提高问数智能体的准确率：把英文问题变成 SQL，查出正确的结果",
@@ -51,7 +55,7 @@ TASKS = {
                    "tables 是各表的列名。ask(提示词, **选项) 返回模型的回答，默认 temperature 为 0。query(sql) 在只读数据库上执行，"
                    "返回最多 1000 行，出错时抛异常。查出来的行和标准答案完全一样才算对，不看先后。"
                    "平均每题最多问 2 次模型，每次回答最多 200 个 token。只用 Python 标准库。",
-        "longest": 200, "most": 4.5, "test_seeds": 10, "lean_seeds": 5, "truth": 5}}
+        "longest": 200, "most": 3.5, "test_seeds": 10, "lean_seeds": 5, "truth": 5}}
 
 
 def make_plan(task, rep, folder):
@@ -100,6 +104,24 @@ def paid(folder):
     return {"calls": len(usage), "yuan": round(price(PRICES, total), 3)}
 
 
+def without_last_look(journal, study, plan, chain):
+    """同样的答题记录，要是错误率全用在随时可看的检验上（第一批的做法），每个提交会怎么标。"""
+    items = {(c["code"], c["seed"]): c["row"].get("items") for r in journal.list_artifacts(study) if r["stage"] == Stage.EXECUTION
+             for c in [r["content"]] if c["split"] == "test"}
+    codes, alpha, said = [code_id(v) for v in chain], ERROR_RATE / (len(chain) if len(chain) > 2 else 1), []
+    for old, new in zip(codes, codes[1:]):
+        diffs, verdict = [], UNSURE
+        for seed in range(plan["test_seeds"]):
+            a, b = items.get((new, seed)), items.get((old, seed))
+            if not a or not b or verdict != UNSURE:
+                break
+            diffs += [a[k] - b[k] for k in b]
+            _, low, high = bounds(diffs, alpha / EARLY)
+            verdict = BETTER if low > 0 else WORSE if high < 0 else UNSURE
+        said.append(verdict)
+    return said
+
+
 def run(task, rep, tell=print):
     folder, target = WORK / f"{task}-{rep}", RUNS / f"{task}-{rep}.json"
     if folder.exists() or target.exists():
@@ -136,7 +158,8 @@ def run(task, rep, tell=print):
         versions = chain + [lean] * bool(lean)  # 有精简版就放在最后
         _, rows = truth.values(versions, "truth", range(TASKS[task]["truth"]))
         record |= {"audit": {"text": view["conclusion"]["text"], "runs": view["runs"], "whole": view["whole"],
-                             "steps": [i["proof"] for i in view["ideas"]], "lean": view["lean"]},
+                             "steps": [i["proof"] for i in view["ideas"]], "lean": view["lean"],
+                             "without_last_look": without_last_look(journal, study, plan, chain)},
                    "lean": lean and lean["agent.py"],
                    "truth": [{k: v for r in line for k, v in (r.get("items") or {}).items()} for line in rows],
                    "truth_failed": [sum(r["status"] != "ok" for r in line) for line in rows],

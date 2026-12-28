@@ -81,9 +81,9 @@ def expand(plan, folder):
 def about(plan):
     """开始前告诉用户题怎么分、大约能认出多大的提升。"""
     dev, proof, lean = plan["shares"]
-    # evaluation/ITEM_SIM.md：八成把握认出 12、8、5、3 个百分点要 240、560、1120、3920 道，约等于 186 除以题数的平方根
+    # 按 evaluation/item_sim.py 的模拟，八成把握认出的提升约等于 150 除以题数的平方根；得分带小数时没有最后一次检验，约是 186
     return (f"题目表里有 {dev + proof + lean} 道题能用：{dev} 道用来找改进，复验最多 {proof} 道，精简版另用 {lean} 道。"
-            f"大约能认出 {186 / math.sqrt(proof):.0f} 个百分点以上的提升。")
+            f"大约能认出 {(186 if plan["check"] else 150) / math.sqrt(proof):.0f} 个百分点以上的提升。")
 
 
 def prepare(split, seed, input_dir, answer_dir, path):
