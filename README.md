@@ -15,7 +15,7 @@ uv run --locked research-loop audit examples/audit_demo/plan.json origin/main..o
 uv run --locked research-loop-desk     # 在页面里看每个提交的区间和代码
 ```
 
-[一页介绍](https://hydrogenccc.github.io/research-loop/)可以逐组点开全部真实记录。
+[一页介绍](https://hydrogenccc.github.io/research-loop/)可以逐组点开全部真实记录，也可以先看 [98 秒演示](https://hydrogenccc.github.io/research-loop/demo.mp4)。
 
 ## 标签靠得住吗
 
