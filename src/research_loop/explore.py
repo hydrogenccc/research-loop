@@ -563,16 +563,19 @@ def _git(plan, *args):
     return done.stdout
 
 
-def _ends(span):
+def _ends(plan, span):
+    """起点取两边分叉的地方：分叉以后主分支自己的改动，不该算到这些提交头上。"""
     first, _, last = span.partition("..")
     if not first or span.startswith("-") or last.startswith((".", "-")):
         raise StudyError("提交范围要写成 起点..终点，例如 main..HEAD。起点是改动之前的那个提交")
-    return first, last or "HEAD"
+    last = last or "HEAD"
+    base = subprocess.run(["git", "-C", plan["folder"], "merge-base", first, last], capture_output=True, text=True).stdout
+    return base[:12] or first, last
 
 
 def left_out(plan, span):
     """提交里也改过、但不在 editable 里的文件。它们一律用现在文件夹里的，不算进来。"""
-    names = _git(plan, "diff", "--name-only", "--relative", "-z", *_ends(span)).decode(errors="replace").split("\0")
+    names = _git(plan, "diff", "--name-only", "--relative", "-z", *_ends(plan, span)).decode(errors="replace").split("\0")
     return [n for n in names if n and not any(n == one or n.startswith(one + "/") for one in plan["editable"])]
 
 
@@ -581,7 +584,7 @@ def read_commits(plan, span):
 
     只有 editable 按提交取，包括新建和删掉的。出题、打分和其他文件一律用现在文件夹里的，所以提交里改了打分程序也没有用。
     """
-    first, last = _ends(span)
+    first, last = _ends(plan, span)
     paths, texts = [f"./{name}" for name in plan["editable"]], {}
 
     def files(commit):

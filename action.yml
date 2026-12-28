@@ -1,0 +1,31 @@
+name: research-loop
+description: 换没见过的题，逐个复验 PR 里的提交，标出哪些真的有用
+inputs:
+  plan:
+    description: 实验计划，比如 plan.json
+    required: true
+  range:
+    description: 要复验的提交，写成 起点..终点
+    required: true
+outputs:
+  report:
+    description: 复验结果的文本文件
+    value: ${{ steps.audit.outputs.report }}
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+    # Ubuntu 默认不让普通用户建隔离环境，要先打开
+    - run: sudo apt-get install -y bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      shell: bash
+    - id: audit
+      shell: bash
+      env:
+        PLAN: ${{ inputs.plan }}
+        RANGE: ${{ inputs.range }}
+      run: |
+        report="$RUNNER_TEMP/audit.txt" code=0
+        uv run --locked --project "$GITHUB_ACTION_PATH" research-loop audit "$PLAN" "$RANGE" 2>&1 | tee "$report" || code=$?
+        { echo '```'; cat "$report"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        echo "report=$report" >> "$GITHUB_OUTPUT"
+        exit $code

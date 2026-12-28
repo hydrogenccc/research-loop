@@ -248,6 +248,17 @@ class AuditTest(unittest.TestCase):
             with self.subTest(span), self.assertRaisesRegex(StudyError, message):
                 read_commits(plan, span)
 
+    def test_changes_made_on_main_after_the_fork_are_not_blamed_on_the_commits(self):
+        self.git("checkout", "-q", "-b", "agent", "start")
+        self.commit(.7, "真的更好")
+        self.git("checkout", "-q", "main")
+        self.commit(.1, "主分支自己后来的改动")
+        plan, _ = load_plan(self.root / "plan.json")
+        files, commits = read_commits(plan, "main..agent")
+        self.assertIn("LEVEL = 0.4", files["agent.py"])
+        self.assertEqual([c["title"] for c in commits], ["真的更好"])
+        self.assertEqual(module.left_out(plan, "main..agent"), [])
+
     def test_command_line(self):
         (self.root / "tools.py").write_text("x = 1\n", encoding="utf-8")
         self.commit(.75, "真的更好")

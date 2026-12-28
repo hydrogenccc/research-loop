@@ -19,11 +19,12 @@ jobs:
       - run: uv run --locked python evaluation/stopping.py
       - run: uv run --locked python evaluation/explore_sim.py
       - run: uv run --locked python evaluation/item_sim.py
-      # 复验 audit-demo 分支里 DeepSeek 写的提交，结果写进这次运行的摘要
-      - run: |
-          set -o pipefail
-          uv run --locked research-loop audit examples/audit_demo/plan.json origin/main..origin/audit-demo | tee result.txt
-          { echo '```'; cat result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          grep -q "2 个真有用，3 个看不出" result.txt && rm result.txt
+      # 用本仓库自己的 Action 复验 DeepSeek 写的提交，结果在这次运行的摘要里
+      - id: audit
+        uses: ./
+        with:
+          plan: examples/audit_demo/plan.json
+          range: HEAD..origin/audit-demo
+      - run: grep "2 个真有用，3 个看不出" "${{ steps.audit.outputs.report }}"
       # 评测结果变了却没有更新文件时失败
       - run: git diff --exit-code evaluation

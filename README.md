@@ -46,7 +46,27 @@ research-loop diff --proven <编号>           # 取出只含真有用改动的�
 - [`agent_demo`](examples/agent_demo)：改进一个会问大模型的客服意图识别智能体。
 - [`explore_demo`](examples/explore_demo)：改进一段训练代码，也可以换成开源编码智能体 Aider 来改。
 
-装进你自己的 Python 环境：`uv pip install git+https://github.com/hydrogenccc/research-loop`。想让每次推送都自动复验，照着[本仓库的自动测试](.github/workflows/test.yml)加一步，结果会写进 GitHub 的运行摘要。
+装进你自己的 Python 环境：`uv pip install git+https://github.com/hydrogenccc/research-loop`。
+
+### 让每个 PR 自动复验
+
+AI 直接提 PR 时，在仓库里加一个 `.github/workflows/audit.yml`，结果会写进这次运行的摘要：
+
+```yaml
+on: pull_request
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.base_ref }}   # 出题和打分用主分支上的，PR 里改了也不算数
+          fetch-depth: 0
+      - uses: hydrogenccc/research-loop@main
+        with:
+          plan: plan.json
+          range: HEAD..${{ github.event.pull_request.head.sha }}
+```
 
 ### 复验提交时发生了什么
 
