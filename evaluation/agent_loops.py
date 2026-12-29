@@ -273,8 +273,8 @@ def read(task, rep):
 def table():
     one_file = report((("第一批", FIRST), ("第二批", SECOND)), "真实对照：AI 改出来的提交，有几个真有用", "AGENT_LOOPS.md", "CONCLUSIONS.md")
     several = report((("第三批", THIRD),), "再验一次：换成多文件的 RAG 检索程序", "AGENT_RAG.md", "CONCLUSIONS_RAG.md")
-    # 介绍页里可以点开看的就是这份数据。先放公开示例用的检索 1 和要问模型的几组，其余的检索排在后面
-    done = sorted(one_file + several, key=lambda one: one[2]["task"] == "search" and one[2]["rep"] > 1)
+    # 介绍页里可以点开看的就是这份数据。先放视频里讲的那一组，再放别的 RAG；检索的组最多，除了公开示例用的第 1 组，都排在最后
+    done = sorted(one_file + several, key=lambda one: ((one[2]["task"], one[2]["rep"]) != ("rag", 3), one[2]["task"] != "rag", one[2]["task"] == "search" and one[2]["rep"] > 1))
     page, data = HERE.parent / "docs" / "index.html", json.dumps([g for _, g, _ in done], ensure_ascii=False, separators=(",", ":"), default=str).replace("</", "<\\/")
     html = page.read_text(encoding="utf-8")
     start = html.index(">", html.index('<script type="application/json"')) + 1
