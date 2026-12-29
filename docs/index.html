@@ -182,15 +182,16 @@ function show(at) {
   const good = count(g, "真有用"), bad = count(g, "变差了"), dim = count(g, "看不出"), broken = count(g, "运行失败"), lean = g.lean;
   $("stage").replaceChildren(h("div", {},
     h("p", {class: "muted"}, about(g)[1]),
-    h("p", {}, `AI 留下 ${g.steps.length} 处改动，它自己测的正确率从 ${pct(g.dev[0])} 涨到 ${pct(g.dev.at(-1))}。换新题重考：${good} 处真有用`, bad > 0 && `，${bad} 处变差了`, dim > 0 && `，${dim} 处看不出用处`, broken > 0 && `，${broken} 处运行失败`, "。",
-      !lean ? "没有要去掉的。" : lean.real ? [`只留真有用的，新题上的正确率是 `, h("b", {}, pct(lean.real)), `，全部留下是 ${pct(g.real.at(-1))}。`] : "只留真有用的那份代码当时拆坏了，一道也没答对。原因后来已经修好。"),
+    h("p", {}, `AI 留下 ${g.steps.length} 处改动，它自己测的正确率从 ${pct(g.dev[0])} 涨到 ${pct(g.dev.at(-1))}。换新题重考：${good} 处真有用`, bad > 0 && `，${bad} 处变差了`, dim > 0 && `，${dim} 处看不出用处`, broken > 0 && `，${broken} 处运行失败`, "。"),
+    h("p", {}, `新题上的正确率：原来 ${pct(g.real[0])}，全部留下 ${pct(g.real.at(-1))}`,
+      !lean ? "。没有要去掉的。" : lean.real ? ["，只留真有用的 ", h("b", {}, pct(lean.real)), "。"] : "。只留真有用的那份代码当时拆坏了，一道也没答对，原因后来已经修好。"),
     h("p", {class: "key small muted"}, h("span", {}, h("i", {class: "dev"}), "AI 自己测，反复用同一批题"), h("span", {}, h("i"), "谁都没用过的新题")),
     chart(g),
     h("p", {class: "small muted", style: "margin:14px 0 6px"}, "下面是每一处改动：色条是重考得出的可信范围，黑点是最后核对的真实差距，虚线是没有差别。点开看代码。"),
     g.steps.map((x, i) => h("details", {}, h("summary", {}, h("span", {class: "n"}, String(i + 1)), h("span", {}, x.title), strip(x, lo, hi), h("span", {class: "tag " + tone(x.verdict)}, x.verdict)),
       h("div", {class: "more"}, h("p", {class: "small"}, `AI 自己测：${gap(x.dev)} 个百分点。`, x.seen && `重考 ${x.seen[3]} 道新题：${gap(x.seen[0])}，可信范围 ${gap(x.seen[1])} 至 ${gap(x.seen[2])}。`, `最后核对：${gap(x.real[0])}。`),
         h("p", {class: "small muted"}, x.idea), h("pre", {}, x.patch)))),
-    lean && h("p", {class: "small", style: "margin:12px 0 0"}, `去掉第 ${lean.gone.join("、")} 处以后，AI 多写的代码从 ${g.lines} 行变成 ${lean.lines} 行`,
+    lean && h("p", {class: "small", style: "margin:12px 0 0"}, `去掉第 ${lean.gone.join("、")} 处以后，AI 多写的代码${g.lines === lean.lines ? `还是 ${g.lines} 行` : `从 ${g.lines} 行变成 ${lean.lines} 行`}`,
       g.cost && `，每千题费用从 ${g.cost[1].toFixed(2)} 元变成 ${lean.cost.toFixed(2)} 元`, `，正确率差 ${gap(lean.versus[0])} 个百分点（可信范围 ${gap(lean.versus[1])} 至 ${gap(lean.versus[2])}）。`)));
 }
 
