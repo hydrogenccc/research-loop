@@ -109,6 +109,13 @@ def hide(command, paths):
     return [*out, *command]
 
 
+def libraries():
+    """不在 Python 环境自己文件夹里的第三方库，比如 uv run --with 临时加的。不放行，代码就会说没有装。"""
+    homes = [Path(place).resolve() for place in (sys.prefix, sys.base_prefix)]
+    return [place for place in map(Path, sys.path) if place.name in ("site-packages", "dist-packages") and place.is_dir()
+            and not any(place.resolve().is_relative_to(home) for home in homes)]
+
+
 def word_lists():
     """tiktoken 下载过的词表存在哪里，没有就是空的。隔离环境里下载不了，很多检索代码又靠它数 token，所以只读地带进去。"""
     found = os.environ.get("TIKTOKEN_CACHE_DIR") or os.environ.get("DATA_GYM_CACHE_DIR") or Path(gettempdir()) / "data-gym-cache"
@@ -123,6 +130,7 @@ def run(command, cwd, timeout, readable=(), writable=(), isolated=True, gate=Non
            "HF_HUB_OFFLINE": "1"}  # 反正连不上，早点报错，不然要重试将近一分钟
     if writable:
         env["TMPDIR"] = env["HOME"] = str(writable[-1])
+    readable = (*readable, *libraries())
     if lists := word_lists():
         env["TIKTOKEN_CACHE_DIR"], readable = str(lists), (*readable, lists)
     if gate:

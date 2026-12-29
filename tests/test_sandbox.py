@@ -65,6 +65,16 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual((code, out.strip()), (0, "done"), err)
         self.assertEqual((self.root / "out" / "p.txt").read_text(), "7")
 
+    def test_libraries_kept_outside_the_environment_can_be_used(self):
+        library = self.root / "别处" / "site-packages"  # uv run --with 临时加的库就放在这样的地方
+        library.mkdir(parents=True)
+        (library / "only_here.py").write_text("x = 5")
+        use = f"import sys; sys.path.append({str(library)!r}); import only_here; print(only_here.x)"
+        self.assertIn("No module named 'only_here'", self.go(use)[2])
+        with patch.object(sys, "path", [*sys.path, str(library)]):
+            code, out, err, _ = self.go(use)
+        self.assertEqual((code, out.strip()), (0, "5"), err)
+
     def test_word_lists_downloaded_before_can_be_read(self):
         lists = self.root / "词表"
         lists.mkdir()
