@@ -26,4 +26,4 @@
 - 不加没有用到的抽象、重试和静默兜底，失败要在发生的地方露出来。
 - 页面沿用现有样式，用户内容一律用 DOM 文字接口显示。
 
-测试：`uv run --locked --extra mcp python -m unittest discover -s tests`
+测试：`uv run --locked --extra mcp python -m unittest discover -s tests`。推送前还要跑 `.github/workflows/test.yml` 里的五个评测脚本，它们直接用到 `view.py` 和 `lab.py`，改别处也可能弄坏。

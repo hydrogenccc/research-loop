@@ -21,6 +21,8 @@ PLAN = DEFAULTS | {"goal": "模拟", "metric": "m", "editable": ["m.txt"], "lock
 
 
 class MemoryJournal:
+    path = Path("memory")  # 不写文件，只用来拼给人看的命令
+
     def __init__(self):
         self.rows = []
 
