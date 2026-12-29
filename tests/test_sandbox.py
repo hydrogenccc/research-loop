@@ -5,6 +5,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+from unittest.mock import patch
 
 from research_loop import sandbox
 
@@ -80,6 +81,25 @@ class SandboxTest(unittest.TestCase):
         import time
         time.sleep(1.8)
         self.assertFalse((self.root / "out" / "late").exists())
+
+
+class LinuxCommandTest(unittest.TestCase):
+    def test_every_name_of_the_python_folder_is_mounted(self):
+        with TemporaryDirectory() as directory:  # uv 的摆法：虚拟环境里的 python → cpython-3.12（链接）→ cpython-3.12.16
+            root = Path(directory).resolve()
+            real, short, venv = root / "cpython-3.12.16", root / "cpython-3.12", root / "venv"
+            for path in (real / "bin", venv / "bin", root / "code"):
+                path.mkdir(parents=True)
+            (real / "bin" / "python3.12").touch()
+            short.symlink_to(real)
+            (venv / "bin" / "python").symlink_to(short / "bin" / "python3.12")
+            with (patch.multiple(sys, executable=str(venv / "bin" / "python"), prefix=str(venv), base_prefix=str(real)),
+                  patch("shutil.which", return_value="bwrap")):
+                command = sandbox.bwrap(root / "code", (), ())
+        after = {flag: [command[i + 1] for i, x in enumerate(command) if x == flag] for flag in ("--ro-bind", "--tmpfs", "--symlink")}
+        self.assertEqual(after["--ro-bind"], [str(p) for p in (short, real, venv, short / "bin" / "python3.12", root / "code")])
+        self.assertEqual(after["--tmpfs"], [str(p / "bin") for p in (short, real, venv)])  # 里面的其他程序看不到
+        self.assertEqual(after["--symlink"], [str(short / "bin" / "python3.12")])
 
 
 if __name__ == "__main__":

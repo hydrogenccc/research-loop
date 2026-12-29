@@ -122,4 +122,4 @@ def _exam(plan):
 
 def _check_isolation(isolated):
     if isolated and not sandbox.available():
-        raise StudyError("这台电脑没有可用的隔离环境，不能直接运行模型写的代码。macOS 自带；Linux 请安装 bubblewrap，并允许普通用户使用")
+        raise StudyError(f"这台电脑没有可用的隔离环境，不能直接运行模型写的代码。{sandbox.why_not()}")

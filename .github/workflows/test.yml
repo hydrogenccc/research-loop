@@ -30,7 +30,7 @@ jobs:
       - run: grep "2 个真有用，3 个看不出" "${{ steps.audit.outputs.report }}"
       # 评测结果变了却没有更新文件时失败
       - run: git diff --exit-code evaluation
-  # 说支持的都要测到：最旧和最新的 Python，还有 macOS
+  # 说支持的都要测到：最旧和最新的 Python，还有 macOS。这里用 uv 装的 Python，上面用系统自带的，两种在隔离环境里的摆法不一样
   others:
     strategy:
       fail-fast: false
@@ -40,6 +40,8 @@ jobs:
           - {os: ubuntu-latest, python: "3.14"}
           - {os: macos-latest, python: "3.12"}
     runs-on: ${{ matrix.os }}
+    env:
+      UV_PYTHON_PREFERENCE: only-managed
     steps:
       - uses: actions/checkout@v4
         with:

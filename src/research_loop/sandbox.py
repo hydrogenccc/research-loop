@@ -14,6 +14,7 @@ import sys
 import time
 from functools import cache
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from research_loop.gate import RELAY
 
@@ -23,13 +24,22 @@ PRIVATE = ("/Users", "/Volumes", "/private/tmp", "/private/var/folders", "/priva
 
 
 @cache
-def available():
+def why_not():
+    """隔离环境为什么用不了。能用时是空的。"""
     if sys.platform == "darwin":
-        return Path(TOOL).exists()
-    # 有些 Linux 装了 bwrap 却不允许普通用户使用，真跑一次才知道。
-    tool = shutil.which("bwrap")
-    return bool(tool) and subprocess.run([tool, "--unshare-all", "--ro-bind", "/", "/", sys.executable, "-c", ""],
-                                         capture_output=True).returncode == 0
+        return "" if Path(TOOL).exists() else f"找不到 {TOOL}"
+    if not shutil.which("bwrap"):
+        return "请先安装 bubblewrap，比如 sudo apt-get install bubblewrap"
+    with TemporaryDirectory() as place:  # 装了也不一定能用，照真正要用的命令跑一次才知道
+        done = subprocess.run([*bwrap(place, (), ()), sys.executable, "-c", ""], capture_output=True, text=True)
+    if done.returncode == 0:
+        return ""
+    return (f"bubblewrap 用不了：{done.stderr.strip()[-300:]}。Ubuntu 默认不让普通用户使用，"
+            "要先运行 sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0")
+
+
+def available():
+    return not why_not()
 
 
 def bwrap(cwd, readable, writable):
@@ -37,18 +47,22 @@ def bwrap(cwd, readable, writable):
     out = [shutil.which("bwrap"), "--unshare-all", "--die-with-parent", "--proc", "/proc", "--dev", "/dev"]
     for path in ("/usr/lib", "/usr/lib64", "/lib", "/lib64", "/etc/ld.so.cache"):  # 系统动态库，不含 /usr/bin
         out += ["--ro-bind-try", path, path]
-    python, hidden = {p for x in (sys.prefix, sys.base_prefix) for p in (x, str(Path(x).resolve()))}, []
+    steps = [Path(sys.executable)]  # 从虚拟环境里的 python 开始，跟着链接走，最后一个是真正的程序
+    while steps[-1].is_symlink():
+        steps.append(Path(os.path.normpath(steps[-1].parent / os.readlink(steps[-1]))))
+    python, base = {p for x in (sys.prefix, sys.base_prefix) for p in (x, str(Path(x).resolve()))}, Path(sys.base_prefix).resolve()
+    # 同一个文件夹可能有几个名字：uv 装的 cpython-3.12 是个链接，指向 cpython-3.12.16。少挂一个，Python 就找不到自己的标准库
+    python |= {str(step.parent.parent) for step in steps if step.parent.parent.resolve() == base}
+    hidden = []
     for path in sorted(python):
         out += ["--ro-bind", path, path]
         for tools in ("bin", "sbin", "local/bin", "local/sbin"):  # 用系统自带的 Python 时，这里是整个 /usr，还有很多别的程序
             if Path(path, tools).is_dir():
                 hidden.append(f"{path}/{tools}")
                 out += ["--tmpfs", hidden[-1]]
-    program = Path(sys.executable)  # 藏起来以后，只放回 Python 自己，连同一路经过的链接
-    while program.is_symlink():
-        out += ["--symlink", os.readlink(program), str(program)]
-        program = Path(os.path.normpath(program.parent / os.readlink(program)))
-    for path in map(str, (program, cwd, *readable)):
+    for link in steps[:-1]:  # 藏起来以后，只放回 Python 自己，连同一路经过的链接
+        out += ["--symlink", os.readlink(link), str(link)]
+    for path in map(str, (steps[-1], cwd, *readable)):
         out += ["--ro-bind", path, path]
     for path in map(str, writable):
         out += ["--bind", path, path]
@@ -108,7 +122,7 @@ def run(command, cwd, timeout, readable=(), writable=(), isolated=True, gate=Non
             readable = (*readable, gate.unix)
     if isolated:
         if not available():
-            raise RuntimeError("这台电脑没有可用的隔离环境")
+            raise RuntimeError(f"这台电脑没有可用的隔离环境。{why_not()}")
         wrapper = ([TOOL, "-p", profile((cwd, *readable), writable, gate and gate.port)] if sys.platform == "darwin"
                    else bwrap(cwd, readable, writable))
         command = [*wrapper, *command]
