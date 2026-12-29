@@ -33,6 +33,9 @@ runs:
       run: |
         place="$RUNNER_TEMP/research-loop" report="$RUNNER_TEMP/audit.txt" patch="$RUNNER_TEMP/lean.patch" code=0
         rm -f "$patch"
+        # 从 fork 提的 PR，提交不在本仓库的分支上，要单独取来
+        head="${RANGE##*..}"
+        [ -z "$head" ] || git cat-file -e "$head^{commit}" 2>/dev/null || git fetch -q origin "$head"
         uv venv --clear "$place"
         uv pip install --python "$place" "$GITHUB_ACTION_PATH" ${REQUIREMENTS:+-r "$REQUIREMENTS"}
         "$place/bin/research-loop" audit "$PLAN" "$RANGE" --patch "$patch" 2>&1 | tee "$report" || code=$?

@@ -102,7 +102,7 @@ jobs:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}   # 不问模型就不写
 ```
 
-只有 `.github/` 里的文件例外：GitHub 会用 PR 里的那一份，所以改到它的 PR 要人先看。别人从 fork 提的 PR 拿不到密钥，这也是 GitHub 定的。
+只有 `.github/` 里的文件例外：GitHub 会用 PR 里的那一份，所以改到它的 PR 要人先看。别人从 fork 提的 PR 也能复验，只是拿不到密钥，要问模型的智能体跑不了，这也是 GitHub 定的。
 
 ### 复验提交时发生了什么
 
