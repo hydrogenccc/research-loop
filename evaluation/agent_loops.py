@@ -243,7 +243,7 @@ def table():
         return s["verdict"] == BETTER and s["real"][0] <= 0 or s["verdict"] == WORSE and s["real"][0] >= 0
 
     def row(label, some):
-        return (f"| {label} | {len(some)} | {100 * sum(s['dev'] for s in some):+.1f} | {100 * sum(s['real'][0] for s in some):+.1f} | "
+        return (f"| {label} | {len(some)} | {100 * mean(s['dev'] for s in some):+.1f} | {100 * mean(s['real'][0] for s in some):+.1f} | "
                 f"{sum(s['real'][1] > 0 for s in some)} | {sum(map(wrong, some))} |")
     lines = ["# 真实对照：AI 改出来的提交，有几个真有用", "",
              "由 `evaluation/agent_loops.py` 生成。两批的做法和判据都在开跑前[登记](AGENT_LOOPS_PLAN.md)，"
@@ -251,7 +251,7 @@ def table():
              f"DeepSeek 每组提 {IDEAS} 个想法，开发题上涨了就提交。之后用没见过的题逐个复验，再用另一批没用过的题核对标得对不对。"
              "成绩和差距的单位都是百分点。", "",
              "## 标签靠得住吗", "",
-             "| 标签 | 提交数 | 开发题上合计涨了 | 核对题上合计涨了 | 核对题证实有改进 | 标错 |", "|---|---|---|---|---|---|"]
+             "| 标签 | 提交数 | 开发题上平均涨了 | 核对题上平均涨了 | 核对题证实有改进 | 标错 |", "|---|---|---|---|---|---|"]
     for verdict in (BETTER, WORSE, UNSURE, BROKEN):
         if any(s["verdict"] == verdict for _, _, s in steps):
             lines.append(row(f"**{verdict}**", [s for _, _, s in steps if s["verdict"] == verdict]))

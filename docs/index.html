@@ -66,25 +66,25 @@ summary .strip{grid-column:2/-1;grid-row:2}.more{padding-left:26px}}
 <tr><td>Codex</td><td>19</td><td class="ok">4</td><td>0</td><td>15</td></tr>
 <tr><td>Cursor</td><td>18</td><td class="ok">3</td><td>0</td><td>15</td></tr>
 </table></div>
-<p class="small muted" style="margin-top:10px">几乎全部提升来自那 15 个真有用的。看不出的多半是题太少，不是没用。每种只有 3 串，不能拿来比谁更强。<a href="https://github.com/hydrogenccc/research-loop/blob/main/evaluation/OUTSIDE.md">逐个看</a></p>
+<p class="small muted" style="margin-top:10px">15 个真有用的全在每串的前三步。看不出的多半是题太少，不是没用。每种只有 3 串，不能拿来比谁更强。<a href="https://github.com/hydrogenccc/research-loop/blob/main/evaluation/OUTSIDE.md">逐个看</a></p>
 
 <h2>怎么分清改进和运气</h2>
 <ol>
 <li><b>换没见过的题。</b>AI 改代码时看过的题不算数。相邻的两版答同样的新题，只比差别。</li>
 <li><b>最灵敏的一次留到最后。</b>中途看几眼，差别大的早早停下，看不到希望的也停；其余的答完再检验一次。所有提交一起算，误报的概率不超过 5%。</li>
 <li><b>做出精简版。</b>去掉没证实的提交。几处改动缠在一起、程序拆不开时，可以让模型来拆。</li>
-<li><b>精简版再换一批新题检验。</b>和原来的、全部留下的各比一次，写明差多少，由你选。</li>
+<li><b>精简版再换一批新题检验。</b>和原来的、全部留下的各比一次，写明差多少，由你选。这两个比较另算，误报的概率也不超过 5%。</li>
 </ol>
 
 <h2>AI 碰不到什么</h2>
 <ul>
-<li><b>它写的代码</b>在隔离环境里运行，不能联网、不能读你的文件和答案、不能启动别的程序。</li>
+<li><b>它写的代码</b>在隔离环境里运行，不能联网，读不到你的文件和答案，也用不了电脑上的其他程序。</li>
 <li><b>要问模型的智能体</b>只能走一个小窗口：密钥不给它，模型换不了，次数和花费都有上限，太费钱的改法会退回去。</li>
 <li><b>出题和打分的程序</b>开始时就锁定。提交里改了打分程序也没有用。</li>
 </ul>
 
 <h2>自己跑一遍</h2>
-<p>不用密钥，几秒钟。复验的就是上面“检索 1”里 DeepSeek 的 5 个提交，换了另外 1700 道题。需要 Python 3.11 和 uv，支持 macOS 和 Linux。</p>
+<p>不用密钥，几秒钟。复验的就是上面“检索 1”里 DeepSeek 的 5 个提交，换了另外 1700 道题。需要 Python 3.11 以上和 uv，支持 macOS 和 Linux。</p>
 <pre>git clone https://github.com/hydrogenccc/research-loop.git && cd research-loop
 uv sync --locked
 uv run --locked research-loop audit examples/audit_demo/plan.json \
@@ -121,7 +121,8 @@ research-loop diff --proven &lt;编号&gt;          # 取出只含真有用改�
 <ul>
 <li><b>不保证分数最高。</b>小改进要很多题才认得出来，多半标成“看不出”，精简版会把它们一起去掉。</li>
 <li><b>题是你出的。</b>数据划分有没有泄漏，它查不出来。</li>
-<li><b>只在小任务上验证过。</b>没有试过大模型训练和 GPU。让 AI 自己找改进，只试过 DeepSeek 和 Aider。</li>
+<li><b>只支持 Python 写的程序。</b>它问模型只能走对话接口，用不了向量接口、联网搜索和浏览器。</li>
+<li><b>只在小任务上验证过。</b>对照里的智能体都只有一个文件，没有试过大模型训练和 GPU。让 AI 自己找改进，只试过 DeepSeek 和 Aider。</li>
 </ul>
 <p><a href="https://github.com/hydrogenccc/research-loop">代码、完整结果和取舍记录都在 GitHub</a></p>
 </main>
@@ -180,11 +181,11 @@ function show(at) {
       g.cost && `，每千题费用从 ${g.cost[1].toFixed(2)} 元变成 ${lean.cost.toFixed(2)} 元`, `，成绩差 ${gap(lean.versus[0])} 个百分点（${gap(lean.versus[1])} 至 ${gap(lean.versus[2])}）。`)));
 }
 
-const steps = groups.flatMap(g => g.steps), sum = (v, f) => steps.filter(x => x.verdict === v).reduce((a, x) => a + f(x), 0);
+const steps = groups.flatMap(g => g.steps), average = (v, f) => { const some = steps.filter(x => x.verdict === v); return some.reduce((a, x) => a + f(x), 0) / some.length; };
 $("sums").append(...["真有用", "看不出", "变差了"].filter(v => steps.some(x => x.verdict === v)).map(v => h("div", {},
   h("div", {}, `标为“`, h("b", {class: tone(v)}, v), `”的 ${steps.filter(x => x.verdict === v).length} 个提交`),
-  h("div", {class: "small muted", style: "margin-top:8px"}, "开发题上合计涨了"), h("div", {class: "big"}, gap(sum(v, x => x.dev))),
-  h("div", {class: "small muted"}, "核对题上合计涨了"), h("div", {class: "big " + tone(v)}, gap(sum(v, x => x.real[0]))))));
+  h("div", {class: "small muted", style: "margin-top:8px"}, "开发题上平均涨了"), h("div", {class: "big"}, gap(average(v, x => x.dev))),
+  h("div", {class: "small muted"}, "核对题上平均涨了"), h("div", {class: "big " + tone(v)}, gap(average(v, x => x.real[0]))))));
 const wrong = steps.filter(x => x.verdict === "真有用" && x.real[0] <= 0 || x.verdict === "变差了" && x.real[0] >= 0).length;
 const missed = steps.filter(x => x.verdict === "看不出" && x.real[1] > 0).length;
 $("right").textContent = `单位是百分点。标错 ${wrong} 个。“看不出”的里面，有 ${missed} 个其实有改进，但证据不够，没有认出来。`;

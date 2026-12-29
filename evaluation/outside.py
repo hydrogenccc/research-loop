@@ -128,11 +128,11 @@ def table():
             continue
         count = " / ".join(str(sum(s["verdict"] == v for s in r["steps"])) for v in (BETTER, WORSE, UNSURE, BROKEN))
         lines.append(f"| {NAMES[agent]} {rep[1:]} | {len(r['steps'])} | {pct(r['dev'][0])} → {pct(r['dev'][-1])} | {pct(r['real'][0])} → {pct(r['real'][-1])} | {count} |")
-    lines += ["", "按标签合计：", "", "| 标签 | 提交数 | 开发题上合计涨了 | 留出题上合计涨了 |", "|---|---|---|---|"]
+    lines += ["", "按标签看，平均每个提交：", "", "| 标签 | 提交数 | 开发题上平均涨了 | 留出题上平均涨了 |", "|---|---|---|---|"]
     for verdict in (BETTER, WORSE, UNSURE):
         some = [s for s in steps if s["verdict"] == verdict and s["dev"] and s["real"]]
         if some:
-            lines.append(f"| {verdict} | {len(some)} | {100 * sum(s['dev'][0] for s in some):+.1f} | {100 * sum(s['real'][0] for s in some):+.1f} |")
+            lines.append(f"| {verdict} | {len(some)} | {100 * mean(s['dev'][0] for s in some):+.1f} | {100 * mean(s['real'][0] for s in some):+.1f} |")
     lines += ["", "## 每个提交", "", "| 智能体和轮次 | 提交说明（原文） | 开发题 | 复验 | 留出题（普通的 95% 区间） |", "|---|---|---|---|---|"]
     for s in steps:
         agent, rep = s["run"].split("-")[:2]
