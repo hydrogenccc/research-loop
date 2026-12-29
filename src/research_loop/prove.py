@@ -93,13 +93,21 @@ def lean(lab, chain, propose):
     if not plan["lean_seeds"] or not all(steps.values()) or not any(s["proven"] for s in steps.values()):
         return
 
-    def make():
-        files, gone, stuck, by_model = chain[-1], [], [], []
+    def remove(careful=False):
+        files, gone, stuck = chain[-1], [], []
         for i in sorted(steps, reverse=True):  # 从后往前去，前面的才不会被后面的挡住
             if not steps[i]["proven"]:
                 less = undo(files, chain[i], chain[i - 1])
+                if less and careful and _broken(lab, less, files):
+                    less = None
                 files = less or files
                 (gone if less else stuck).insert(0, i)
+        return files, gone, stuck
+
+    def make():
+        (files, gone, stuck), by_model = remove(), []
+        if gone and _broken(lab, files, chain[0]):  # 文字上去得掉，别处却还在用它。逐个去，去掉哪个会坏就留着哪个
+            files, gone, stuck = remove(careful=True)
         if stuck and propose:
             split = _untangle(lab, chain, files, stuck, [i for i in steps if steps[i]["proven"]], propose)
             if split:
@@ -115,6 +123,26 @@ def lean(lab, chain, propose):
         for name, one in found.items():
             lab.once(Stage.ANALYSIS, f"proof-{name}", lambda: one)
     lab.tell(f"精简版去掉了第 {lab.which(made['gone'])} 个{lab.unit}，和原来的比：{lab.kept['proof-lean']['verdict']}")
+
+
+def _broken(lab, files, than):
+    """去掉几步以后，代码是不是坏了。没坏返回 None，坏了返回原因。
+
+    坏了不一定报错退出：有的程序会把每道题的错误吞掉，看着正常跑完，其实一道也没答对。所以还要和 than 在开发题上比一次。
+    去掉的都是没证实的改动，本来就不该明显变差。最后复验用的是没动过的新题，不受影响。
+    """
+    _, (new, old) = lab.values((files, than), "dev", range(lab.plan["screen_seeds"]))
+    if error := next((row["error"] for row in new if row["status"] != "ok"), None):
+        return error
+    if any(row["status"] != "ok" for row in old):
+        return None
+    sign = -1 if lab.plan["lower_is_better"] else 1
+    gaps = [round(sign * (a["items"][item] - b["items"][item]), 9) for a, b in zip(new, old) for item in b["items"]]
+    if bounds(gaps, ERROR_RATE, done=True)[2] >= 0:
+        return None
+    first = next((f"第一个报错：{row['errors']['first']}" for row in new if "errors" in row), "")
+    return (f"能运行，但是 {len(gaps)} 道题的平均得分从 {mean(row['value'] for row in old):.3g} 掉到了 {mean(row['value'] for row in new):.3g}。"
+            f"多半是拆坏了，比如还在用已经去掉的函数。{first}")
 
 
 def _untangle(lab, chain, files, drop, keep, propose):
@@ -141,9 +169,7 @@ def _untangle(lab, chain, files, drop, keep, propose):
         new = files | answer["files"]
         if answer["error"] or new == files:
             return None
-        _, rows = lab.values((new,), "dev", range(plan["screen_seeds"]))
-        error = next((r["error"] for r in rows[0] if r["status"] != "ok"), None)
-        if not error:
+        if not (error := _broken(lab, new, chain[0])):
             return new
         broken = {"idea": answer["idea"], "files": answer["files"], "error": error}
     return None

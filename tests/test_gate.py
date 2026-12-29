@@ -220,8 +220,8 @@ class GateTest(unittest.TestCase):
             study = explore(journal, study_id=journal.list_campaigns()[0]["id"], propose=propose, budget=40)
             view = overview(journal, study)
         self.assertEqual([(i["outcome"], i["repaired"]) for i in view["ideas"]], [(KEPT, True), (COSTLY, True)])
-        self.assertEqual([t[:2] for t in told], [(1000, 5000), (1000, 5000), (2000, 3667), (2000, 3667)])
-        self.assertIn("每千题约花 8000，上限是 5000", told[1][2])
+        self.assertEqual([t[:2] for t in told], [(1000, 4375), (1000, 4375), (2000, 3143), (2000, 3143)])
+        self.assertIn("每千题约花 8000，上限是 4375", told[1][2])
         self.assertLessEqual(view["paid"], 40)
         self.assertEqual(view["whole"]["looks"][-1]["items"], 3)  # 钱够，复验做完了
 
@@ -238,8 +238,8 @@ class GateTest(unittest.TestCase):
             return {"idea": "没用", "files": {"agent.py": code + "#\n"}}
         with TemporaryDirectory() as directory:
             explore(Journal(Path(directory) / "db.sqlite3"), plan, {"agent.py": code}, propose=propose, isolated=False)
-        # 花了 3 元（问一句 1 元，两段向量 2 元）；两个想法各留 2 元算向量，再留 4 元复验现在这版，剩下的平分给 7 道题
-        self.assertEqual((told[0]["now"], round(told[0]["most"])), (1000, round(1000 * (40 - 3 - 4 - 4) / 7)))
+        # 花了 3 元（问一句 1 元，两段向量 2 元）；两个想法各留 2 元算向量，再留 4 元复验现在这版，剩下的平分给 8 道题
+        self.assertEqual((told[0]["now"], round(told[0]["most"])), (1000, round(1000 * (40 - 3 - 4 - 4) / 8)))
 
     def test_audit_says_early_when_the_budget_will_not_last(self):
         self.model |= {"prices": {"input": 100_000, "cached": 0, "output": 200_000}, "budget": 5}

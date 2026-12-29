@@ -149,8 +149,8 @@ class AuditTest(unittest.TestCase):
         self.assertNotIn("+C = 1", lean["diff"])
         self.assertEqual((lean["proof"]["verdict"], lean["versus"]["verdict"]), (BETTER, BETTER))
         self.assertEqual(view["proven_diff"], lean["diff"])
-        # 精简版是看着前一批题定的，检验它只能用后面的新题。
-        tested = {r["seed"] for r in self.runs() if r["code"] not in self.versions()}
+        # 精简版是看着前一批题定的，检验它只能用后面的新题。开发题只用来看它坏没坏。
+        tested = {r["seed"] for r in self.runs() if r["code"] not in self.versions() and r["split"] == "test"}
         self.assertTrue(tested and min(tested) >= 8)
         self.assertIn("精简版去掉了第 1、3 个提交", view["conclusion"]["text"])
 
@@ -318,6 +318,39 @@ class AuditTest(unittest.TestCase):
         self.assertEqual((lean["proof"]["verdict"], view["model_calls"]), (BETTER, 2))
         self.assertIn("是让模型拆开的", view["conclusion"]["text"])
         self.assertNotIn("打折扣", view["conclusion"]["text"])  # 同样的提交再验一遍，不算多看了一次考题
+
+    def test_model_is_told_when_its_split_quietly_breaks(self):
+        self.parts("整理代码", TANGLED)
+        self.git("branch", "-f", "start")
+        self.parts("没用", TANGLED, b=1)
+        self.parts("有用", TANGLED, b=1, a=1)
+        asked = []
+
+        def split(plan, files, history, broken, on_call):
+            asked.append(broken)
+            code = TANGLED.format(a=1, b=0, c=0)
+            return {"idea": "去掉没用的", "files": {"agent.py": code.replace("int(", "0 * int(") if len(asked) == 1 else code}}
+        view = self.audit(propose=split, untangle=True)
+        self.assertRegex(asked[1]["error"], "能运行，但是 120 道题的平均得分从 0\\.\\d+ 掉到了 0。多半是拆坏了")
+        self.assertEqual((len(asked), view["lean"]["by_model"], view["lean"]["proof"]["verdict"]), (2, [1], BETTER))
+
+        asked = [None]  # 两稿都拆坏了，就不用它的，那个提交留着
+        view = self.audit(propose=lambda *args: asked.append(1) or split(*args) | {"files": {"agent.py": "print()\n"}}, untangle=True)
+        self.assertEqual((view["lean"], view["stuck"]), (None, [1]))
+
+    def test_a_commit_others_still_need_stays_in_the_lean_version(self):
+        """没用的提交加了一个函数，后来有用的提交在用它。文字上去得掉，去掉就坏了，程序又会把错误吞掉。"""
+        agent = ('import json, random, sys\nimport tools\n\n\ndef right(q):\n    try:\n        return int(random.Random(q).random() < {level})\n'
+                 '    except AttributeError:\n        return 0\n\n\njson.dump({{q: right(q) for q in json.load(open(sys.argv[1] + "/x.json"))}}, '
+                 'open(sys.argv[2] + "/y.json", "w"))\n')
+        self.save("起点", {"agent.py": agent.format(level=.4), "tools.py": "A = 0\n", "other.py": "B = 0\n"})
+        self.git("branch", "-f", "start")
+        self.save("加一个函数", {"tools.py": "A = 0\n\n\ndef level():\n    return .8\n"})
+        self.save("用上它", {"agent.py": agent.format(level="tools.level()")})
+        self.save("写句注释", {"agent.py": "# 找答案\n" + agent.format(level="tools.level()")})
+        view = self.audit()
+        self.assertEqual((view["lean"]["gone"], view["stuck"]), ([3], [1]))
+        self.assertIn("第 1 个提交和别的改动缠在一起，没法自动去掉", view["conclusion"]["text"])
 
     def runs(self):
         study = self.journal.list_campaigns()[0]["id"]

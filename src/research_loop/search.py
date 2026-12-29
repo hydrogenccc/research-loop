@@ -100,7 +100,7 @@ def _afford(lab, chain, index):
         prices, left = [_price(lab, files) for files in chain], plan["ideas"] - index
         again = max(row.get("model", {}).get("vectors", 0) for row in lab.done.values())  # 每个想法都可能换一种切法，把知识库重新算一遍向量
         have = 1000 * (plan["model"]["budget"] - lab.answers.spent - again * left) - sum(prices) * proof - prices[0] * lean
-        return {"kind": "afford", "now": prices[-1], "most": have / (left * dev + proof + 2 * lean)}
+        return {"kind": "afford", "now": prices[-1], "most": have / ((left + 1) * dev + proof + 2 * lean)}  # 做出精简版，还要用开发题看它坏没坏
     found = lab.kept.get(f"afford-{index}") or make()
     if found["most"] < found["now"] and len(chain) == 1:
         raise OSError(f"上限 {money(plan['model']['budget'])} 不够：现在的代码每千题约花 {money(found['now'])}，剩下的钱连一个改动都复验不完。"
