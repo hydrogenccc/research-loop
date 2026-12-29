@@ -96,6 +96,8 @@ def _slips(plan, runs):
 def _costs(plan, runs):
     """每版代码平均每道题问几次模型、用多少 token。只算没见过的题，答的题一样才能互相比。"""
     total = {}
+    if not (plan.get("model") or {}).get("name"):  # 只算向量的不比：一道题只多算一两句话，知识库只算一次
+        return total
     for r in runs:
         row = r["row"]
         if r["split"] == "test" and row.get("model") and row.get("items"):
@@ -103,7 +105,7 @@ def _costs(plan, runs):
             one["questions"] += len(row["items"])
             for name in ("calls", "input", "cached", "output"):
                 one[name] += row["model"][name]
-    prices, out = (plan.get("model") or {}).get("prices"), {}
+    prices, out = plan["model"].get("prices"), {}
     for code, one in total.items():
         n = one.pop("questions")
         out[code] = {name: round(value / n, 2) for name, value in one.items()}

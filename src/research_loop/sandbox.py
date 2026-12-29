@@ -14,11 +14,12 @@ import sys
 import time
 from functools import cache
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 
 from research_loop.gate import RELAY
 
 TOOL = "/usr/bin/sandbox-exec"
+INSIDE = Path(__file__).with_name("inside")  # 隔离环境里的 Python 启动时要先运行的文件
 # 用户文件和别的临时文件都在这些位置下面，先全部禁读，再逐个放行。
 PRIVATE = ("/Users", "/Volumes", "/private/tmp", "/private/var/folders", "/private/var/tmp", "/private/etc/ssh")
 
@@ -108,15 +109,25 @@ def hide(command, paths):
     return [*out, *command]
 
 
+def word_lists():
+    """tiktoken 下载过的词表存在哪里，没有就是空的。隔离环境里下载不了，很多检索代码又靠它数 token，所以只读地带进去。"""
+    found = os.environ.get("TIKTOKEN_CACHE_DIR") or os.environ.get("DATA_GYM_CACHE_DIR") or Path(gettempdir()) / "data-gym-cache"
+    return Path(found).resolve() if Path(found).is_dir() else None
+
+
 def run(command, cwd, timeout, readable=(), writable=(), isolated=True, gate=None):
     """返回 (退出码或 None, 标准输出, 标准错误, 秒数)。None 表示超时，整组进程都会被结束。"""
     env = {"PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
            # 几次运行会同时进行，每次只用一个线程，避免互相抢，也让结果稳定。
-           "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "VECLIB_MAXIMUM_THREADS": "1"}
+           "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "VECLIB_MAXIMUM_THREADS": "1",
+           "HF_HUB_OFFLINE": "1"}  # 反正连不上，早点报错，不然要重试将近一分钟
     if writable:
         env["TMPDIR"] = env["HOME"] = str(writable[-1])
+    if lists := word_lists():
+        env["TIKTOKEN_CACHE_DIR"], readable = str(lists), (*readable, lists)
     if gate:
-        env |= gate.env()
+        env |= gate.env() | {"PYTHONPATH": str(INSIDE)}
+        readable = (*readable, INSIDE)
         if gate.unix:  # 隔离环境有自己的网络，由里面的一小段程序转接
             command = [sys.executable, "-c", RELAY, str(gate.unix), *command]
             readable = (*readable, gate.unix)

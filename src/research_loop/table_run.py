@@ -6,6 +6,8 @@ import json
 import os
 import sys
 import threading
+from array import array
+from base64 import b64decode
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.error import HTTPError
@@ -17,12 +19,26 @@ def ask(prompt, **options):
     if "OPENAI_MODEL" not in os.environ:
         raise RuntimeError("计划里没有写 model，不能用 ask")
     messages = prompt if isinstance(prompt, list) else [{"role": "user", "content": prompt}]
-    body = {"model": os.environ["OPENAI_MODEL"], "messages": messages, "temperature": 0, **options}
-    request = Request(os.environ["OPENAI_BASE_URL"] + "/chat/completions", json.dumps(body).encode(),
+    return _post("/chat/completions", {"model": os.environ["OPENAI_MODEL"], "messages": messages, "temperature": 0, **options})["choices"][0]["message"]["content"]
+
+
+def embed(texts):
+    """算向量。给一段文字，返回一组小数；给一组文字，返回一组向量，顺序和文字一样。一次给多少段都行。"""
+    if "OPENAI_EMBEDDING_MODEL" not in os.environ:
+        raise RuntimeError("计划的 model 里没有写 embedding，不能用 embed")
+    many, found = [texts] if isinstance(texts, str) else list(texts), []
+    for start in range(0, len(many), 500):
+        body = {"model": os.environ["OPENAI_EMBEDDING_MODEL"], "input": many[start:start + 500], "encoding_format": "base64"}
+        found += [array("f", b64decode(row["embedding"])).tolist() for row in _post("/embeddings", body)["data"]]
+    return found[0] if isinstance(texts, str) else found
+
+
+def _post(path, body):
+    request = Request(os.environ["OPENAI_BASE_URL"] + path, json.dumps(body).encode(),
                       {"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"], "Content-Type": "application/json"})
     try:
         with urlopen(request) as response:  # 整次运行有时限，这里不另设
-            return json.load(response)["choices"][0]["message"]["content"]
+            return json.load(response)
     except HTTPError as error:  # 窗口会写明为什么拒绝，只有状态码的话看不懂
         raise RuntimeError(f"{error.code} {json.load(error)['error']['message']}") from None
 
@@ -58,12 +74,12 @@ def main(input_dir, output_dir, call, _seed):
 
     def one(row):
         try:
-            return {"answer": settle(function(**{k: v for k, v in (row | {"ask": ask}).items() if takes_all or k in takes}))}
+            return {"answer": settle(function(**{k: v for k, v in (row | {"ask": ask, "embed": embed}).items() if takes_all or k in takes}))}
         except Exception as error:  # 一道题出错，只算这一道没答对
             return {"error": f"{type(error).__name__}: {error}"[:300]}
 
     rows = json.loads(Path(input_dir, "questions.json").read_text(encoding="utf-8"))
-    with ThreadPoolExecutor(12 if "OPENAI_MODEL" in os.environ else 1) as pool:
+    with ThreadPoolExecutor(12 if "OPENAI_API_KEY" in os.environ else 1) as pool:
         replies = list(pool.map(one, rows))
     if all("error" in reply for reply in replies):
         sys.exit(f"每道题都出错，比如 {replies[0]['error']}")

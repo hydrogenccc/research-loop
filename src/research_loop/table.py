@@ -81,7 +81,7 @@ def _columns(plan, rows, load):
     must, everything, _ = takes
     if "answer" in everything:
         raise StudyError(f"{file} 里的 {name}() 要了 answer，这一列是标准答案，不能给代码看")
-    if missing := [one for one in must if one not in (*there, "ask")]:
+    if missing := [one for one in must if one not in (*there, "ask", "embed")]:
         raise StudyError(f"{file} 里的 {name}() 要 {'、'.join(missing)}，题目表里没有这一列。参数名要和列名一样，表里有 {'、'.join(there)}")
     if not (columns := [column for column in there if column in everything]):
         raise StudyError(f"{file} 里的 {name}() 没有用到题目表里的列。参数名要和列名一样，表里有 {'、'.join(there)}")
@@ -109,10 +109,16 @@ def expand(plan, folder, load):
     rows, _ = read(place)
     entry, columns = _columns(plan, rows, load)
     dev, batch, proof, lean = sizes(len(pick(rows, columns)))
-    model = {"calls": EACH * max(dev, batch)} | plan["model"] if plan.get("model") else {}
-    about = (f"{entry} 里的 {call.rpartition('.')[2]}() 每次答一道题，参数是 {'、'.join([*columns, *(['ask'] if model else [])])}，返回答案。"
-             + ("" if check else "答案要和标准答案一模一样才算对。")
-             + (f"ask(提示词, **选项) 问模型，返回回答的文字，temperature 默认是 0；每次运行有 {dev} 道题，一共最多问 {model['calls']} 次。" if model else ""))
+    model = plan.get("model") or {}
+    if "name" in model:
+        model = {"calls": EACH * max(dev, batch)} | model
+    tools = {}  # 除了题目，函数还能要什么
+    if "name" in model:
+        tools["ask"] = f"ask(提示词, **选项) 问模型，返回回答的文字，temperature 默认是 0；每次运行有 {dev} 道题，一共最多问 {model['calls']} 次。"
+    if "embedding" in model:
+        tools["embed"] = "embed(文字) 算向量，返回一组小数；给的是一组文字时，返回一组向量。同样的文字只算一次钱，知识库可以每次运行都重新载入。"
+    about = (f"{entry} 里的 {call.rpartition('.')[2]}() 每次答一道题，参数是 {'、'.join([*columns, *tools])}，返回答案。"
+             + ("" if check else "答案要和标准答案一模一样才算对。") + "".join(tools.values()))
     tool = ["{python}", "-m", "research_loop.table"]
     return {"timeout": 60 * math.ceil(max(dev, batch) / 12) if model else 120} | plan | {  # 每次同时答 12 道，问模型的话一轮给一分钟
         "questions": table, "model": model, "context": about + plan.get("context", ""), "metric": "得分" if check else "正确率",

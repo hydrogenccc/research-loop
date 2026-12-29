@@ -76,7 +76,7 @@ def watch(lab, versions, pairs, batches, full=()):
 def _warn_if_short(lab, rows, left):
     """第一批答完，就能估出其余的还要花多少。不够就提前说，免得做到一半才停。"""
     model = lab.plan.get("model") or {}
-    if "budget" in model:
+    if {"budget", "prices"} <= model.keys():
         need = left * sum(price(model["prices"], row["model"]) for row in rows if row.get("model"))
         have = model["budget"] - lab.answers.spent
         if need > have:

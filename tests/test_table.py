@@ -22,6 +22,7 @@ from research_loop.plan import load_plan
 from research_loop.runner import run_once
 from research_loop.study import StudyError
 from research_loop.study_cli import as_lines, handle
+from research_loop.trouble import explain
 from research_loop.view import overview
 
 # 每道题的标准答案能从题目推出来；智能体有 LEVEL 的把握答对，同一道题的运气对每版代码都一样。
@@ -211,13 +212,39 @@ class TableTest(unittest.TestCase):
         self.assertEqual((plan["metric"], sum(sum(p["items"].values()) for p in points)), ("得分", 75))
         self.assertLessEqual({"judge.py", "questions.jsonl"}, set(plan["locked"]))
 
-    def test_model_comes_in_as_ask(self):
+    def upstream(self):
         upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
-        upstream.lock, upstream.asked, upstream.status = threading.Lock(), [], 200
+        upstream.lock, upstream.asked, upstream.status, upstream.slow = threading.Lock(), [], 200, 0
         threading.Thread(target=upstream.serve_forever, args=(0.05,), daemon=True).start()
         self.addCleanup(upstream.server_close)
         self.addCleanup(upstream.shutdown)
-        model = {"name": "small", "key": "FAKE_KEY", "url": f"http://127.0.0.1:{upstream.server_port}"}
+        return upstream, f"http://127.0.0.1:{upstream.server_port}"
+
+    @unittest.skipUnless(sandbox.available(), "这台电脑没有可用的隔离环境")
+    def test_vectors_come_in_as_embed(self):
+        """检索的代码分成两个文件，只算向量、不问对话模型。假的向量服务里，向量的第一个数是文字的长度。"""
+        (self.root / "rag").mkdir()
+        (self.root / "rag" / "store.py").write_text(
+            "DOCS = ['知' * n for n in range(1, 6)]\n\n\ndef nearest(question, embed):\n    mine = embed(question)[0]\n"
+            "    far = [abs(one[0] - mine) for one in embed(DOCS)]\n    return DOCS[far.index(min(far))]\n", encoding="utf-8")
+        upstream, url = self.upstream()
+        code = "from rag.store import nearest\n\n\ndef answer(question, embed):\n    return nearest(question, embed)\n"
+        plan, files = self.plan(code, editable=["agent.py", "rag"], model={"embedding": {"name": "bge", "url": url}})
+        self.assertEqual((sorted(files), plan["timeout"]), (["agent.py", "rag/store.py"], 420))
+        self.assertIn("参数是 question、embed，返回答案。", plan["context"])
+        self.assertNotIn("ask(", plan["context"])
+        row = run_once(plan, files, "test", 0)
+        self.assertEqual((row["status"], row["model"]["calls"]), ("ok", 0), row.get("error"))
+        self.assertRegex(row["sample"], "答 '知{2,4}'，标准答案")  # 题目是 q1、q23 这样，有两到四个字
+        sent = [text for _, body in upstream.asked if len(body["input"]) <= 3 for text in body["input"]]  # 更多的会被拒绝，没有算
+        self.assertEqual({text: sent.count(text) for text in ("知", "知知", "知知知")}, {"知": 1, "知知": 1, "知知知": 1})  # 20 道题共用
+        self.assertIn("计划里只写了向量模型", run_once(plan, {"agent.py": "import os\nos.environ['OPENAI_MODEL'] = 'x'\n\n\n"
+                      "def answer(question, ask):\n    return ask(question)\n"}, "test", 0)["error"])
+        self.assertIn("没有写 embedding，不能用 embed", run_once(*self.plan(code, editable=["agent.py", "rag"]), "test", 0)["error"])
+
+    def test_model_comes_in_as_ask(self):
+        upstream, url = self.upstream()
+        model = {"name": "small", "key": "FAKE_KEY", "url": url}
         with patch.dict(os.environ, {"FAKE_KEY": "k", "RESEARCH_MODEL_ENV": "", "NO_PROXY": "127.0.0.1"}):
             plan, files = self.plan("def answer(question, ask):\n    return ask('答：' + question, max_tokens=5)\n", model=model)
             row = run_once(plan, files, "test", 0, isolated=False)
@@ -231,18 +258,34 @@ class TableTest(unittest.TestCase):
                 self.audit("def answer(question, ask):\n    return ask('换个问法：' + question)\n",
                            start="def answer(question, ask):\n    return ask(question)\n", model=model | {"calls": 5})
 
+    @patch.dict(os.environ, {"FAKE_KEY": "k", "RESEARCH_MODEL_ENV": "", "NO_PROXY": "127.0.0.1"})
+    def test_answers_used_up_by_thinking_are_pointed_out(self):
+        told, start = [], "def answer(question, ask):\n    return ask(question, max_tokens=1)\n"
+        self.audit(start.replace("=1", "=2"), start=start, model={"name": "small", "key": "FAKE_KEY", "url": self.upstream()[1]}, tell=told.append)
+        self.assertRegex(told[0], "起点那一版有 \\d+ 次提问得到空的回答.+把 max_tokens 写大")
+
     def test_calling_the_function_the_wrong_way_is_explained(self):
         for code, message in (("def answer(question, ask):\n    return ask(question)\n", "计划里没有写 model，不能用 ask"),
                               ("def reply(question):\n    return question\n", "has no attribute 'answer'")):
             with self.subTest(message):
                 self.assertIn(message, run_once(*self.plan(code), "dev", 0, isolated=False)["error"])
 
+    def test_downloads_the_code_would_need_are_explained(self):
+        plan, _ = self.plan()
+        place = "requests.exceptions.ConnectionError: HTTPSConnectionPool(host='openaipublic.blob.core.windows.net', port=443): Max retries exceeded with url: "
+        for error, said in ((place + "/encodings/cl100k_base.tiktoken", "get_encoding('cl100k_base')"), (place + "/gpt-2/encodings/main/vocab.bpe", "get_encoding('gpt2')"),
+                            ("OSError: We couldn't connect to 'https://huggingface.co' to load the files", "开成服务，把地址写进计划的 embedding")):
+            with self.subTest(said):
+                self.assertIn(said, explain(plan, error))
+
     def test_missing_budget_is_pointed_out_before_anything_runs(self):
         (self.root / ".env").touch()
         args = Namespace(command="explore", plan=self.root / "plan.json", no_isolation=False)
-        for more, count in (({}, 1), ({"budget": 1, "prices": {"input": 1, "cached": 1, "output": 1}}, 0)):
-            self.plan(model={"name": "small", "key": "FAKE_KEY"} | more)
-            with (self.subTest(more), patch.dict(os.environ, {"FAKE_KEY": "k", "RESEARCH_MODEL_ENV": str(self.root / ".env")}),
+        local = {"embedding": {"name": "bge", "url": "http://127.0.0.1:1/v1"}}  # 自己电脑上的模型，不用密钥，也不花钱
+        for model, count in (({"name": "small", "key": "FAKE_KEY"}, 1), (local, 0), (local | {"name": "small", "key": "FAKE_KEY"}, 1),
+                             ({"name": "small", "key": "FAKE_KEY", "budget": 1, "prices": {"input": 1, "cached": 1, "output": 1}}, 0)):
+            self.plan(model=model)
+            with (self.subTest(model), patch.dict(os.environ, {"FAKE_KEY": "k", "RESEARCH_MODEL_ENV": str(self.root / ".env")}),
                   patch("research_loop.study_cli.explore", side_effect=StudyError("到这里就够了")),
                   redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err):
                 self.assertEqual(handle(args, self.journal), 2)

@@ -87,6 +87,9 @@ class Lab:
             raise StudyError(f"{name}就跑不起来，没法比较。{explain(self.plan, row['error'])}")
         if row.get("over"):
             raise StudyError(f"{name}就把每次运行能问的 {self.plan['model']['calls']} 次模型用完了，后面的题没问到。请在计划的 model 里把 calls 写大一些")
+        if row.get("blank"):
+            self.tell(f"注意：{name}有 {row['blank']} 次提问得到空的回答：模型先思考，还没开口就用完了回答的长度。请把 max_tokens 写大，"
+                      '或者关掉思考，DeepSeek 是在计划的 model 里写 "options": {"thinking": {"type": "disabled"}}')
         if "sample" in row:
             self.tell(f"注意：{name}一道题也没答对。要是答案的写法对不上，后面的结论就没有意义。比如 {row['sample']}")
         elif "errors" in row:

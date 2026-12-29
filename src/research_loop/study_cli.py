@@ -9,7 +9,7 @@ from pathlib import Path
 from research_loop import plan as planning
 from research_loop.commits import describe, read_commits
 from research_loop.explore import explore
-from research_loop.gate import key_for, money
+from research_loop.gate import key_for, money, services
 from research_loop.study import StudyError, deepseek_write, load_plan, run, schedule
 from research_loop.table import about
 from research_loop.view import any_decide, any_overview, command, list_studies, take
@@ -163,13 +163,13 @@ def handle(args, journal):
                 raise StudyError("请把 RESEARCH_MODEL_ENV 指向填好的 .env 文件，或在计划里写 agent")
             if plan.get("model"):
                 try:
-                    key_for(plan["model"])
+                    paid = [key_for(service) for service in services(plan["model"]).values()]
                 except OSError as error:
                     raise StudyError(str(error)) from error
             if not past and plan["questions"]:
                 for line in about(plan):
                     tell(line)
-            if not past and plan["model"] and "budget" not in plan["model"]:
+            if not past and plan["model"] and "budget" not in plan["model"] and any(paid):
                 tell("注意：计划里没有写 budget，问模型的花费没有上限。")
             who = f"你指定的智能体（{' '.join(agent)[:60]}…）" if agent else " DeepSeek"
             if args.command == "audit":

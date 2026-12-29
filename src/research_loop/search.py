@@ -23,7 +23,7 @@ def search(lab, original, propose):
 
     chain, tried, history = [original], {code_id(original)}, []
     for index in range(plan["ideas"]):
-        afford = _afford(lab, chain, index) if plan["by_item"] and "budget" in plan["model"] else None
+        afford = _afford(lab, chain, index) if plan["by_item"] and {"budget", "prices"} <= plan["model"].keys() else None
         if afford and afford["most"] < afford["now"]:
             lab.tell("剩下的钱要留给复验，不再找新的改动")
             break
@@ -97,9 +97,10 @@ def _afford(lab, chain, index):
     def make():
         dev = len(lab.done[code_id(chain[0]), "dev", 0]["items"])
         proof, lean = plan["shares"][1:] if "shares" in plan else (dev * plan["test_seeds"], dev * plan["lean_seeds"])
-        prices = [_price(lab, files) for files in chain]
-        have = 1000 * (plan["model"]["budget"] - lab.answers.spent) - sum(prices) * proof - prices[0] * lean
-        return {"kind": "afford", "now": prices[-1], "most": have / ((plan["ideas"] - index) * dev + proof + 2 * lean)}
+        prices, left = [_price(lab, files) for files in chain], plan["ideas"] - index
+        again = max(row.get("model", {}).get("vectors", 0) for row in lab.done.values())  # 每个想法都可能换一种切法，把知识库重新算一遍向量
+        have = 1000 * (plan["model"]["budget"] - lab.answers.spent - again * left) - sum(prices) * proof - prices[0] * lean
+        return {"kind": "afford", "now": prices[-1], "most": have / (left * dev + proof + 2 * lean)}
     found = lab.kept.get(f"afford-{index}") or make()
     if found["most"] < found["now"] and len(chain) == 1:
         raise OSError(f"上限 {money(plan['model']['budget'])} 不够：现在的代码每千题约花 {money(found['now'])}，剩下的钱连一个改动都复验不完。"

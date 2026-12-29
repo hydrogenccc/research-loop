@@ -42,9 +42,10 @@ def _prompt(plan, files, history, broken, in_folder=False):
         if in_folder else
         "返回 JSON：idea（一句中文，写明改了什么、为什么）和 files（对象，键是文件名，值是修改后的完整文件内容）。\n"
         f"当前代码：{json.dumps(files, ensure_ascii=False)}\n")
-    model = plan.get("model")
+    model = plan.get("model") or {}
     keep = "函数名和参数" if plan.get("questions") else "命令行参数和输出格式"
-    limits = (f"只能问 {model['name']} 这一个模型，每次运行最多问 {model['calls']} 次。" if model else "只用一个线程。")
+    limits = ((f"只能问 {model['name']} 这一个模型，每次运行最多问 {model['calls']} 次。" if "name" in model else "")
+              + (f"算向量只能用 {model['embedding']['name']}。" if "embedding" in model else "")) or "只用一个线程。"
     draft = "" if not broken else (f"上一稿“{broken['idea']}”不能用：{broken['error']}\n" + (
         "文件夹里已经是上一稿的代码。" if in_folder else f"上一稿代码：{json.dumps(broken['files'], ensure_ascii=False)}\n"))
     if plan.get("remove"):
@@ -54,7 +55,7 @@ def _prompt(plan, files, history, broken, in_folder=False):
             f"要去掉的：{json.dumps(plan['remove']['drop'], ensure_ascii=False)}\n要保留的：{json.dumps(plan['remove']['keep'], ensure_ascii=False)}\n"
             f"{answer}{draft}{'请修好它。' if broken else ''}")
     prompt = (
-        f"你在改进{'一个会问大模型的智能体' if model else '一段机器学习代码'}。目标：{plan['goal']}\n指标 {plan['metric']}，{better}。\n{plan['context']}\n"
+        f"你在改进{'一个会问大模型的智能体' if 'name' in model else '一段用向量检索的代码' if model else '一段机器学习代码'}。目标：{plan['goal']}\n指标 {plan['metric']}，{better}。\n{plan['context']}\n"
         "每次只做一个改动，说清为什么可能有效。代码在隔离环境里运行，不能联网，只能用已有的库，"
         f"单次不能超过 {plan['timeout'] * HEADROOM:g} 秒，{limits}必须保留现有的{keep}。\n"
         f"{answer}试过的想法和结果：{json.dumps(history, ensure_ascii=False)}\n")

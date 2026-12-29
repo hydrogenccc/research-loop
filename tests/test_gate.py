@@ -1,7 +1,10 @@
 import json
 import os
 import threading
+import time
 import unittest
+from array import array
+from base64 import b64decode
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,7 +17,7 @@ from research_loop.explore import explore
 from research_loop.gate import Answers, Gate
 from research_loop.journal import Journal
 from research_loop.lab import COSTLY, KEPT
-from research_loop.plan import load_plan
+from research_loop.plan import check_model, load_plan
 from research_loop.runner import run_once
 from research_loop.study import StudyError
 from research_loop.trouble import explain
@@ -48,6 +51,29 @@ open(sys.argv[2] + "/said.json", "w").write(json.dumps([said, outside, "real-key
 """
 
 
+# 假的 openai 库，用法和真的一样
+OPENAI = """
+import json
+from urllib.request import Request, urlopen
+class OpenAI:
+    def __init__(self, *, base_url=None, api_key=None):
+        self.base_url, self.api_key = base_url, api_key
+    def post(self, path, **body):
+        head = {"Authorization": "Bearer " + self.api_key}
+        with urlopen(Request(self.base_url + path, json.dumps(body).encode(), head), timeout=20) as reply:
+            return json.load(reply)
+"""
+HARD_CODED = """
+import json, os, sys
+from openai import OpenAI
+chat = OpenAI(base_url="https://api.deepseek.com", api_key=os.environ["FAKE_KEY"])
+vectors = OpenAI(base_url="https://api.siliconflow.cn/v1", api_key=os.environ["VECTOR_KEY"])
+said = chat.post("/chat/completions", model="small", messages=[])["choices"][0]["message"]["content"]
+found = [row["embedding"] for row in vectors.post("/embeddings", model="bge", input=["甲乙"])["data"]]
+open(sys.argv[2] + "/said.json", "w").write(json.dumps([said, found]))
+"""
+
+
 class Upstream(BaseHTTPRequestHandler):
     """假的模型服务：第几次被问到，就回答几。"""
     def do_POST(self):
@@ -56,11 +82,18 @@ class Upstream(BaseHTTPRequestHandler):
         with server.lock:
             server.asked.append((self.headers["Authorization"], body))
             count = len(server.asked)
-        reply = {"choices": [{"message": {"content": str(count)}}],
-                 "usage": {"prompt_tokens": 10, "completion_tokens": 2, "prompt_cache_hit_tokens": 4}}
-        self.send_response(server.status)
+        reply, status = {"choices": [{"message": {"content": str(count)}}],
+                         "usage": {"prompt_tokens": 10, "completion_tokens": 2, "prompt_cache_hit_tokens": 4}}, server.status
+        if body.get("max_tokens") == 1:  # 先思考的模型，还没开口就到了长度上限
+            reply["choices"] = [{"message": {"content": "", "reasoning_content": "想"}, "finish_reason": "length"}]
+        if self.path.endswith("/embeddings"):  # 一次最多收 3 段；向量的第一个数是文字的长度。故意倒着返回
+            texts = body["input"]
+            reply = {"data": [{"index": i, "embedding": [len(t), 0.5]} for i, t in enumerate(texts)][::-1], "usage": {"prompt_tokens": 100 * len(texts)}}
+            status = 400 if len(texts) > 3 or any("太长" in t for t in texts) else status
+            time.sleep(server.slow)
+        self.send_response(status)
         self.end_headers()
-        self.wfile.write(json.dumps(reply if server.status == 200 else {"error": "余额不足"}).encode())
+        self.wfile.write(json.dumps(reply if status == 200 else {"error": "余额不足"}).encode())
 
     def log_message(self, *_):
         pass
@@ -69,25 +102,32 @@ class Upstream(BaseHTTPRequestHandler):
 class GateTest(unittest.TestCase):
     def setUp(self):
         self.upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
-        self.upstream.lock, self.upstream.asked, self.upstream.status = threading.Lock(), [], 200
+        self.upstream.lock, self.upstream.asked, self.upstream.status, self.upstream.slow = threading.Lock(), [], 200, 0
         threading.Thread(target=self.upstream.serve_forever, args=(0.05,), daemon=True).start()
         self.addCleanup(self.upstream.server_close)
         self.addCleanup(self.upstream.shutdown)
-        environment = patch.dict(os.environ, {"FAKE_KEY": "real-key", "RESEARCH_MODEL_ENV": "", "NO_PROXY": "127.0.0.1"})
+        environment = patch.dict(os.environ, {"FAKE_KEY": "real-key", "VECTOR_KEY": "real-key-2", "RESEARCH_MODEL_ENV": "", "NO_PROXY": "127.0.0.1"})
         environment.start()
         self.addCleanup(environment.stop)
         self.model = {"name": "small", "calls": 5, "key": "FAKE_KEY", "url": f"http://127.0.0.1:{self.upstream.server_port}",
                       "options": {"max_tokens": 9}}
+        self.vectors = {"name": "bge", "key": "VECTOR_KEY", "url": self.model["url"] + "/v1", "price": 10_000}  # 每段 100 个 token，正好 1 元
+
+    def embedded(self):
+        """真的送去算过的每一批文字。"""
+        return [body["input"] for _, body in self.upstream.asked if "input" in body]
 
     def agent(self, *questions):
         return f"QUESTIONS, PORT = {list(questions)!r}, {self.upstream.server_port}" + AGENT
 
-    def plan(self, *questions, more={}, task=TASK):
+    def plan(self, *questions, more={}, task=TASK, extra={}):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
         (root / "task.py").write_text(task, encoding="utf-8")
-        (root / "agent.py").write_text(self.agent(*questions), encoding="utf-8")
+        for name, text in ({"agent.py": self.agent(*questions)} | extra).items():
+            (root / name).parent.mkdir(exist_ok=True)
+            (root / name).write_text(text, encoding="utf-8")
         (root / "plan.json").write_text(json.dumps({
             "goal": "g", "metric": "score", "editable": ["agent.py"], "model": self.model, "timeout": 30,
             "prepare": ["{python}", "task.py", "prepare", "{input}", "{answer}", "{seed}", "{split}"],
@@ -101,7 +141,7 @@ class GateTest(unittest.TestCase):
         row = run_once(plan, files, "dev", 0)
         self.assertEqual(row["status"], "ok", row.get("error"))
         self.assertEqual(json.loads(row["notes"]), [["1"], "连不上", False])
-        self.assertEqual(row["model"], {"calls": 1, "reused": 0, "input": 10, "cached": 4, "output": 2, "paid": 0})
+        self.assertEqual(row["model"], {"calls": 1, "reused": 0, "input": 10, "cached": 4, "output": 2, "paid": 0, "vectors": 0})
         key, body = self.upstream.asked[0]
         self.assertEqual((key, body["model"], body["max_tokens"]), ("Bearer real-key", "small", 9))
 
@@ -152,7 +192,7 @@ class GateTest(unittest.TestCase):
         answers, results = Answers(study="甲", most=10), []
 
         def run(name):
-            with Gate(self.model, "real-key", answers, name) as window:
+            with Gate(self.model, answers, name) as window:
                 for i in range(20):  # 一个接一个地问，所以每个窗口最多有一次还没回来
                     results.append(window.answer({"messages": [{"role": "user", "content": str(i)}]})[0])
         threads = [threading.Thread(target=run, args=(str(n),)) for n in range(4)]
@@ -185,6 +225,22 @@ class GateTest(unittest.TestCase):
         self.assertLessEqual(view["paid"], 40)
         self.assertEqual(view["whole"]["looks"][-1]["items"], 3)  # 钱够，复验做完了
 
+    def test_money_is_kept_for_embedding_the_documents_again(self):
+        """知识库换一种切法，就要全部重新算一遍向量。每个想法都可能这样做，所以要先把这笔钱留出来。"""
+        self.model |= {"prices": {"input": 100_000, "cached": 0, "output": 200_000}, "budget": 40, "embedding": self.vectors}
+        code = self.agent("0") + "body = json.dumps({'input': ['甲', '乙']}).encode()\n" \
+            "urlopen(Request(os.environ['OPENAI_BASE_URL'] + '/embeddings', body, {'Authorization': 'Bearer ' + os.environ['OPENAI_API_KEY']}))\n"
+        plan, _ = self.plan(extra={"agent.py": code}, more={"by_item": True, "ideas": 2, "screen_seeds": 1, "test_seeds": 3, "lean_seeds": 1, "workers": 1})
+        told = []
+
+        def propose(plan, *_):
+            told.append(plan["afford"])
+            return {"idea": "没用", "files": {"agent.py": code + "#\n"}}
+        with TemporaryDirectory() as directory:
+            explore(Journal(Path(directory) / "db.sqlite3"), plan, {"agent.py": code}, propose=propose, isolated=False)
+        # 花了 3 元（问一句 1 元，两段向量 2 元）；两个想法各留 2 元算向量，再留 4 元复验现在这版，剩下的平分给 7 道题
+        self.assertEqual((told[0]["now"], round(told[0]["most"])), (1000, round(1000 * (40 - 3 - 4 - 4) / 7)))
+
     def test_audit_says_early_when_the_budget_will_not_last(self):
         self.model |= {"prices": {"input": 100_000, "cached": 0, "output": 200_000}, "budget": 5}
         plan, files = self.plan("甲", more={"by_item": True, "test_seeds": 9, "workers": 1})
@@ -205,7 +261,7 @@ class GateTest(unittest.TestCase):
                 error.close()
                 return error.code
         hello = {"messages": [{"role": "user", "content": "你好"}]}
-        with Gate(self.model, "real-key", Answers(), "x") as window:
+        with Gate(self.model, Answers(), "x") as window:
             self.assertEqual(post(window, hello), 200)
             self.assertEqual(post(window, hello, token="猜的".encode().hex()), 401)
             self.assertEqual(post(window, hello | {"model": "big"}), 403)
@@ -222,26 +278,106 @@ class GateTest(unittest.TestCase):
             with urlopen(request, timeout=10) as response:
                 return response.headers["Content-Type"], response.read().decode()
         answers = Answers()
-        with Gate(self.model, "real-key", answers, "x") as window:
+        with Gate(self.model, answers, "x") as window:
             kind, text = ask(window, hello | {"stream": True, "stream_options": {"include_usage": True}})
         parts = [line.removeprefix("data: ") for line in text.split("\n\n") if line]
         self.assertEqual((kind, parts[-1]), ("text/event-stream", "[DONE]"))
         first, last, usage = map(json.loads, parts[:-1])
         self.assertEqual((first["choices"][0]["delta"]["content"], last["choices"][0]["finish_reason"]), ("1", "stop"))
         self.assertEqual(usage["usage"]["prompt_tokens"], 10)
-        with Gate(self.model, "real-key", answers, "x") as window:  # 改成不用流式，问的还是同一句，回答共用
+        with Gate(self.model, answers, "x") as window:  # 改成不用流式，问的还是同一句，回答共用
             self.assertEqual(json.loads(ask(window, hello)[1])["choices"][0]["message"]["content"], "1")
         self.assertEqual((len(self.upstream.asked), "stream" in self.upstream.asked[0][1]), (1, False))
 
     def test_why_the_window_refused_is_told(self):
         plan, files = self.plan("甲")
-        wrong = {"agent.py": files["agent.py"].replace("/chat/completions", "/embeddings")}
-        row = run_once(plan, wrong, "dev", 0, False, Answers())
-        self.assertIn("只支持 /chat/completions，不支持 /embeddings", row["error"])
-        self.assertRegex(explain(plan, row["error"]), "HTTP Error 404.+问模型时被拒绝：.+不支持 /embeddings。向量可以事先算好")
+        for path, why in (("/rerank", "只支持 /chat/completions 和 /embeddings，不支持 /rerank"),
+                          ("/embeddings", "计划里没有写向量模型。在 model 里加上 embedding 就能用")):
+            row = run_once(plan, {"agent.py": files["agent.py"].replace("/chat/completions", path)}, "dev", 0, False, Answers())
+            self.assertRegex(explain(plan, row["error"]), f"HTTP Error 404.+问模型时被拒绝：.*{why}")
+
+    def test_each_text_is_embedded_once_and_split_to_what_the_service_takes(self):
+        answers, model = Answers(study="甲"), self.model | {"embedding": self.vectors}
+        texts = ["一", "二二", "三三三", "四" * 4, "五" * 5, "六" * 6, "七" * 7, "一"]
+        with Gate(model, answers, ["dev", 0]) as window:
+            status, reply = window.embed({"input": texts})
+            self.assertEqual((status, [row["embedding"] for row in reply["data"]]), (200, [[len(t), 0.5] for t in texts]))
+            self.assertEqual((window.used["paid"], window.used["vectors"], window.used["calls"]), (7, 7, 0))  # 重复的那段不另花钱
+        self.assertEqual([len(part) for part in self.embedded()], [7, 4, 2, 2, 2, 1])  # 7 段、4 段都嫌多，之后每次最多 2 段
+        self.upstream.asked.clear()
+        with Gate(model, answers, ["test", 5]) as window:  # 换一批题、换一版代码、换一种编码，算过的都不再算
+            status, reply = window.embed({"input": ["七" * 7, "新的", "一"], "encoding_format": "base64", "model": "bge"})
+            self.assertEqual([array("f", b64decode(row["embedding"])).tolist() for row in reply["data"]], [[7, 0.5], [2, 0.5], [1, 0.5]])
+            self.assertEqual(window.used["paid"], 1)
+            self.assertEqual(window.embed({"input": "新的"})[1]["data"][0]["embedding"], [2, 0.5])  # 只给一段文字
+            self.assertEqual(window.embed({"input": ["新的"], "model": "big"})[0], 403)
+            self.assertEqual(window.embed({"input": []})[0], 400)
+            self.assertEqual(window.embed({"input": ["新的"], "dimensions": 1})[0], 200)  # 换了维度就不是同一个向量
+        self.assertEqual(self.embedded(), [["新的"], ["新的"]])
+        self.assertEqual((answers.spent, self.upstream.asked[0][0]), (9, "Bearer real-key-2"))
+
+    def test_a_text_the_service_refuses_is_not_blamed_on_other_versions(self):
+        answers, self.upstream.slow = Answers(), 0.2
+        with Gate({"embedding": self.vectors}, answers, "x") as bad, Gate({"embedding": self.vectors}, answers, "x") as good:
+            said = []
+            first = threading.Thread(target=lambda: said.append(bad.embed({"input": ["太长了", "甲", "乙"]})))
+            first.start()
+            while not self.upstream.asked:
+                time.sleep(0.01)
+            status, reply = good.embed({"input": ["甲", "乙"]})  # 这两段正由另一边在问，另一边会失败
+            first.join()
+        self.assertEqual((status, [row["embedding"][0] for row in reply["data"]]), (200, [1, 1]))
+        self.assertEqual((said[0][0], bad.trouble, good.trouble), (400, None, None))
+        self.assertIn("这段文字的开头是 '太长了'", said[0][1])
+
+    def test_vectors_share_the_budget(self):
+        model = self.model | {"embedding": self.vectors, "prices": {"input": 100_000, "cached": 0, "output": 200_000}, "budget": 5}
+        with Gate(model, Answers(study="甲", most=5), "x") as window:
+            self.assertEqual(window.embed({"input": ["甲", "乙乙", "丙丙丙"]})[0], 200)
+            self.assertEqual([window.answer({"messages": [str(i)]})[0] for i in range(3)], [200, 200, 502])
+            self.assertEqual(window.embed({"input": ["丁"]})[0], 502)
+            self.assertEqual(window.embed({"input": ["甲"]})[0], 200)  # 算过的不花钱
+            self.assertIn("已经花了 5，到了上限 5", window.trouble)
+
+    def test_keys_only_go_where_the_plan_says(self):
+        """没写 key 就不带密钥。原来会把 DeepSeek 的密钥发给计划里写的别家服务。"""
+        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "deepseek-key"}):
+            model = {"name": "small", "calls": 5, "url": self.model["url"], "embedding": {"name": "bge"}}  # 没写地址，就和对话用同一家
+            with Gate(model, Answers(), "x") as window:
+                self.assertEqual(window.answer({"messages": []})[0], 200)
+                self.assertEqual(window.embed({"input": "甲"})[0], 200)
+                self.assertNotIn("DEEPSEEK_API_KEY", window.env())
+            self.assertEqual([key for key, _ in self.upstream.asked], [None, None])
+            with Gate({"name": "deepseek-flash", "calls": 1, "embedding": self.vectors}, Answers(), "x") as window:
+                env = window.env()
+            self.assertEqual({env["DEEPSEEK_API_KEY"], env["VECTOR_KEY"], env["OPENAI_API_KEY"]}, {window.token})
+            self.assertEqual((env["OPENAI_MODEL"], env["OPENAI_EMBEDDING_MODEL"]), ("deepseek-flash", "bge"))
+
+    @unittest.skipUnless(sandbox.available(), "这台电脑没有可用的隔离环境")
+    def test_addresses_written_in_the_code_are_sent_to_the_window(self):
+        """真实项目常这样写：对话一家、向量一家，地址写死，密钥从各自的环境变量里拿。"""
+        self.model["embedding"] = self.vectors
+        plan, files = self.plan(more={"readable": ["openai"]}, extra={"openai/__init__.py": OPENAI})
+        row = run_once(plan, {"agent.py": HARD_CODED}, "dev", 0)
+        self.assertEqual(row["status"], "ok", row.get("error"))
+        self.assertEqual(json.loads(row["notes"]), ["1", [[2, 0.5]]])
+        self.assertEqual([key for key, _ in self.upstream.asked], ["Bearer real-key", "Bearer real-key-2"])
+
+    def test_mistakes_about_the_vector_model_are_explained(self):
+        for embedding, budget, why in (
+                ({"name": "bge"}, None, "默认的 DeepSeek 没有向量接口"), ({"url": "http://x"}, None, "要有 name"),
+                ({"name": "bge", "url": "http://x", "size": 3}, None, "字段只能是"), ({"name": "bge", "url": "http://x", "price": -1}, None, "price 写得不对"),
+                ({"name": "bge", "url": "http://x"}, 5, "embedding 里就要写 price")):
+            with self.assertRaisesRegex(StudyError, why):
+                check_model({"embedding": embedding} | ({"budget": budget} if budget else {}))
+        for model in ({}, {"embedding": {"name": "bge", "url": "http://x", "price": 0}, "budget": 1}, {"name": "a", "calls": 1, "url": "http://x", "embedding": {"name": "b"}}):
+            check_model(model)
+        for model in ({"name": "a"}, {"calls": 3}, {"budget": 3}, {"name": "a", "calls": 0}, {"calls": 3, "embedding": {"name": "bge", "url": "http://x"}}):
+            with self.assertRaises(StudyError):
+                check_model(model)
 
     def test_many_questions_at_once(self):
-        with Gate(self.model | {"calls": 200}, "real-key", Answers(), "x") as window:
+        with Gate(self.model | {"calls": 200}, Answers(), "x") as window:
             env, results = window.env(), []
 
             def ask(i):

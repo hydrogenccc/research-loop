@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from research_loop import sandbox
 from research_loop.check import _number
-from research_loop.gate import Answers, Gate, key_for
+from research_loop.gate import Answers, Gate
 from research_loop.study import StudyError
 
 
@@ -38,7 +38,7 @@ def _window(plan, split, seed, isolated, answers):
         return
     with TemporaryDirectory() as place:
         unix = Path(place) / "ask" if isolated and sys.platform != "darwin" else None
-        with Gate(plan["model"], key_for(plan["model"]), answers or Answers(), [split, seed], unix) as gate:
+        with Gate(plan["model"], answers or Answers(), [split, seed], unix) as gate:
             yield gate
 
 
@@ -65,7 +65,7 @@ def run_once(plan, files, split, seed, isolated=True, answers=None):
         if gate:
             if gate.trouble:  # 模型服务出了故障，这次不算数。停下来，修好后接着跑
                 raise OSError(gate.trouble)
-            row |= {"model": gate.used} | ({"over": gate.over} if gate.over else {})
+            row |= {"model": gate.used} | {name: count for name, count in (("over", gate.over), ("blank", gate.blank)) if count}
         if code is None:
             return row | {"error": f"超过 {plan['timeout']:g} 秒"}
         refused = f"\n问模型时被拒绝：{gate.refused}" if gate and gate.refused else ""

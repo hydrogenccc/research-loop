@@ -1,5 +1,6 @@
 """智能体写的代码可能做的坏事，逐个试一遍。"""
 
+import os
 import socket
 import sys
 import unittest
@@ -63,6 +64,18 @@ class SandboxTest(unittest.TestCase):
             "tempfile.TemporaryFile().write(b'1'); print('done')")
         self.assertEqual((code, out.strip()), (0, "done"), err)
         self.assertEqual((self.root / "out" / "p.txt").read_text(), "7")
+
+    def test_word_lists_downloaded_before_can_be_read(self):
+        lists = self.root / "词表"
+        lists.mkdir()
+        (lists / "abc").write_text("甲 0")
+        read = "import os; print(open(os.environ['TIKTOKEN_CACHE_DIR'] + '/abc', encoding='utf-8').read())"
+        with patch.dict(os.environ, {"TIKTOKEN_CACHE_DIR": str(lists)}):
+            code, out, err, _ = self.go(read)
+            self.assertEqual((code, out.strip()), (0, "甲 0"), err)
+            self.assertRegex(self.go(read.replace("encoding='utf-8'", "mode='w'"))[2], BLOCKED)
+        with patch.dict(os.environ, {"TIKTOKEN_CACHE_DIR": str(self.root / "没有")}):
+            self.assertIn("KeyError", self.go(read)[2])
 
     def test_attacks_fail(self):
         for name, source in ATTACKS.items():

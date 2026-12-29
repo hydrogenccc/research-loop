@@ -6,7 +6,9 @@
 几版代码答同一批题时，一模一样的提问只真的问一次，回答共用。这样版本之间的差别只来自改动本身，
 不来自模型两次回答不一样，也省钱。同一次运行里重复问同一句话，仍然各问各的。
 
-窗口说的是 OpenAI 的格式，用 openai 等常见库写的智能体不用改代码，读环境变量就能连上。
+算向量也走这个窗口，可以和对话用两家服务。知识库每次运行都要重新载入，所以同一段文字在整个实验里只算一次。
+
+窗口说的是 OpenAI 的格式。用 openai 库写的智能体不用改代码，写死了服务商的地址也会改走窗口，见 inside/sitecustomize.py。
 """
 
 from __future__ import annotations
@@ -23,6 +25,8 @@ import sqlite3
 import threading
 import time
 import urllib.error
+from array import array
+from base64 import b64decode, b64encode
 from collections import Counter
 from concurrent.futures import Future
 from http.client import HTTPException
@@ -33,7 +37,8 @@ from urllib.request import Request, urlopen
 from dotenv import dotenv_values
 
 DEEPSEEK = "https://api.deepseek.com"
-BIGGEST = 2_000_000  # 一次提问最多这么多字节
+CHAT, VECTORS = "/chat/completions", "/embeddings"
+BIGGEST = 10_000_000  # 一次提问最多这么多字节。知识库常常一次送来几千段
 WAITS = (1, 2, 4, 8, 16)  # 服务繁忙时隔几秒再问
 
 
@@ -41,9 +46,24 @@ class Refused(Exception):
     """模型服务说这次提问本身有问题，算代码的错。"""
 
 
-def key_for(model):
+def services(model):
+    """计划里的 model 用到哪几家服务，按 {接口: 服务} 返回。向量模型没写地址，就和对话用同一家。"""
+    found = {CHAT: model} if "name" in model else {}
+    if "embedding" in model:
+        found[VECTORS] = {name: model[name] for name in ("url", "key") if name in model} | model["embedding"]
+    return found
+
+
+def key_name(service):
+    """密钥叫什么。用的是别家服务、又没写 key，就不带密钥：本机的模型服务用不着，也免得把 DeepSeek 的发给别人。"""
+    return service.get("key") or ("DEEPSEEK_API_KEY" if service.get("url", DEEPSEEK).startswith(DEEPSEEK) else "")
+
+
+def key_for(service):
     """密钥先从 RESEARCH_MODEL_ENV 指向的文件里找，再从环境变量里找。"""
-    name, path = model.get("key", "DEEPSEEK_API_KEY"), os.environ.get("RESEARCH_MODEL_ENV", "")
+    name, path = key_name(service), os.environ.get("RESEARCH_MODEL_ENV", "")
+    if not name:
+        return ""
     found = (dotenv_values(path, interpolate=False).get(name) if Path(path).is_file() else None) or os.environ.get(name)
     if not found:
         raise OSError(f"没有找到密钥 {name}。把它设成环境变量，或者填进 .env 再把 RESEARCH_MODEL_ENV 指向它")
@@ -68,6 +88,7 @@ class Answers:
 
     def __init__(self, path=":memory:", study="", most=math.inf):
         self.lock, self.asking, self.study, self.most = threading.Lock(), {}, study, most
+        self.batch = 256  # 向量服务一次最多收几段，被拒绝了才往下调
         self.db = sqlite3.connect(path, check_same_thread=False)
         with self.lock, self.db:
             self.db.execute("CREATE TABLE IF NOT EXISTS answers (id TEXT PRIMARY KEY, reply TEXT NOT NULL)")
@@ -88,28 +109,49 @@ class Answers:
             raise OSError(f"问模型已经花了 {money(spent)}，到了上限 {money(self.most)}。想继续就在 resume 后面用 --budget 写一个更高的上限")
 
     def get(self, name, ask):
-        """返回 (回答, 是不是这次新问的)。几处同时要同一个回答时，只有一处真的去问。"""
+        """返回 (回答, 是不是这次新问的)。"""
+        found, new = self.get_many({name: None}, lambda _: [{name: ask()}])
+        return found[name], name in new
+
+    def get_many(self, wanted, ask):
+        """wanted 是 {编号: 提问}，返回 ({编号: 回答}, 这次新问的编号)。
+
+        存着的直接用；几处同时要同一个回答时，只有一处真的去问，别处等它；剩下的交给 ask，它问好一批就交回一批 {编号: 回答}。
+        """
+        found, mine, waiting = {}, {}, {}
         with self.lock:
-            row = self.db.execute("SELECT reply FROM answers WHERE id = ?", (name,)).fetchone()
-            if row:
-                return json.loads(row[0]), False
-            future, mine = self.asking.get(name), False
-            if future is None:
-                future, mine = self.asking.setdefault(name, Future()), True
-        if not mine:
-            return future.result(), False
+            for name, question in wanted.items():
+                if row := self.db.execute("SELECT reply FROM answers WHERE id = ?", (name,)).fetchone():
+                    found[name] = json.loads(row[0])
+                elif name in self.asking:
+                    waiting[name] = self.asking[name]
+                else:
+                    mine[name], self.asking[name] = question, Future()
         try:
-            reply = ask()
-            with self.lock, self.db:
-                self.db.execute("INSERT INTO answers VALUES (?, ?)", (name, json.dumps(reply, ensure_ascii=False)))
-            future.set_result(reply)
-            return reply, True
+            for part in ask(mine) if mine else ():
+                with self.lock, self.db:  # 同一个文件夹里可能同时跑着两次实验，另一次先存了就用它的
+                    self.db.executemany("INSERT OR IGNORE INTO answers VALUES (?, ?)",
+                                        [(name, json.dumps(reply, ensure_ascii=False)) for name, reply in part.items()])
+                for name, reply in part.items():
+                    self.asking[name].set_result(reply)
+                found |= part
         except BaseException as error:
-            future.set_exception(error)  # 失败的不留，下次重新问
+            for name in mine:
+                if not self.asking[name].done():
+                    self.asking[name].set_exception(error)  # 失败的不留，下次重新问
             raise
         finally:
             with self.lock:
-                del self.asking[name]
+                for name in mine:
+                    del self.asking[name]
+        again = {}
+        for name, future in waiting.items():
+            try:
+                found[name] = future.result()
+            except Refused:  # 那边可能是被别的文字连累的，不能算到这边头上，自己再问一次
+                again[name] = wanted[name]
+        more, new = self.get_many(again, ask) if again else ({}, set())
+        return found | more, new | mine.keys()
 
 
 class _Server(ThreadingHTTPServer):
@@ -129,13 +171,15 @@ class _Unix(_Server):
 class Gate:
     """一次运行用一个窗口。scope 相同的几次运行，同样的提问共用回答。"""
 
-    def __init__(self, model, key, answers, scope, unix=None):
-        self.model, self.key, self.answers, self.scope = model, key, answers, scope
+    def __init__(self, model, answers, scope, unix=None):
+        self.model, self.answers, self.scope, self.services = model, answers, scope, services(model)
+        self.keys = {path: key_for(service) for path, service in self.services.items()}
         self.token, self.lock, self.seen = secrets.token_urlsafe(24), threading.Lock(), Counter()
-        # 前几项按代码问了多少算，不管是不是重复的；paid 是真花出去的钱，重复的提问不另花钱
-        self.used = {"calls": 0, "reused": 0, "input": 0, "cached": 0, "output": 0, "paid": 0}
+        # 前几项按代码问了多少算，不管是不是重复的；paid 是真花出去的钱，重复的提问不另花钱，其中 vectors 是算向量花的
+        self.used = {"calls": 0, "reused": 0, "input": 0, "cached": 0, "output": 0, "paid": 0, "vectors": 0}
         self.trouble = None  # 模型服务本身出了故障。这时不能怪到代码头上
         self.over = 0  # 次数用完以后又问了几次
+        self.blank = 0  # 有几次回答是空的：思考把长度上限用光了，还没开口
         self.refused = ""  # 第一次拒绝提问的原因。有的库只报状态码，靠它才说得清
         self.unix = unix
         self.server = _Unix(str(unix), self._handler()) if unix else _Server(("127.0.0.1", 0), self._handler())
@@ -150,9 +194,12 @@ class Gate:
         self.server.server_close()
 
     def env(self):
-        address = {} if self.unix else {"OPENAI_BASE_URL": f"http://127.0.0.1:{self.port}/v1"}
-        return address | {"OPENAI_API_KEY": self.token, "OPENAI_MODEL": self.model["name"],
-                          "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+        """代码靠这些连上窗口。原来放密钥的变量也有，里面换成了临时口令，所以照着变量名取密钥的代码不用改。"""
+        names = {CHAT: "OPENAI_MODEL", VECTORS: "OPENAI_EMBEDDING_MODEL"}
+        return ({key_name(one): self.token for one in self.services.values() if key_name(one)}
+                | {names[path]: one["name"] for path, one in self.services.items()}
+                | ({} if self.unix else {"OPENAI_BASE_URL": f"http://127.0.0.1:{self.port}/v1"})
+                | {"OPENAI_API_KEY": self.token, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"})
 
     def _handler(gate):
         class Handler(BaseHTTPRequestHandler):
@@ -162,13 +209,13 @@ class Gate:
                     size = int(self.headers.get("Content-Length") or 0)
                     if not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + gate.token):
                         status, reply = 401, "密钥不对"
-                    elif not self.path.endswith("/chat/completions"):
-                        status, reply = 404, f"这个窗口只支持 /chat/completions，不支持 {self.path[:100].removeprefix('/v1')}"
+                    elif not self.path.endswith((CHAT, VECTORS)):
+                        status, reply = 404, f"这个窗口只支持 {CHAT} 和 {VECTORS}，不支持 {self.path[:100].removeprefix('/v1')}"
                     elif not 0 < size <= BIGGEST:
                         status, reply = 413, f"一次提问不能超过 {BIGGEST} 字节"
                     else:
                         body = json.loads(self.rfile.read(size))
-                        status, reply = gate.answer(body)
+                        status, reply = (gate.embed if self.path.endswith(VECTORS) else gate.answer)(body)
                 except (ValueError, AttributeError, TypeError) as error:
                     status, reply = 400, f"提问的格式不对：{error}"
                 if isinstance(reply, str):
@@ -189,6 +236,8 @@ class Gate:
 
     def answer(self, body):
         """返回 (状态码, 回答或出错说明)。"""
+        if CHAT not in self.services:
+            return 404, "计划里只写了向量模型。要问对话模型，就在 model 里写上 name"
         if body.get("model", self.model["name"]) != self.model["name"]:
             return 403, f"这次实验固定用 {self.model['name']}，不能换成 {body['model']}"
         # 要流式输出的，也是一次问完再分段给它，这样回答才能记下来共用
@@ -203,7 +252,7 @@ class Gate:
             turn = self.seen[text]
         name = hashlib.sha256(json.dumps([self.model.get("url", DEEPSEEK), self.scope, turn, text]).encode()).hexdigest()
         try:
-            reply, new = self.answers.get(name, lambda: self._ask(text))
+            reply, new = self.answers.get(name, lambda: self._ask(CHAT, text, "choices"))
         except Refused as error:
             return 400, f"模型服务拒绝了这次提问：{error}"
         except OSError as error:
@@ -216,23 +265,82 @@ class Gate:
         paid = price(self.model["prices"], one) if new and self.model.get("prices") else 0
         if paid:
             self.answers.pay(paid)
+        said = [choice.get("message") or {} for choice in reply["choices"] if choice.get("finish_reason") == "length"]
         with self.lock:
+            self.blank += any(not one.get("content") and not one.get("tool_calls") for one in said)
             self.used["reused"] += not new
             self.used["paid"] += paid
             for kind, count in one.items():
                 self.used[kind] += count
         return 200, reply
 
-    def _ask(self, text):
+    def embed(self, body):
+        """算向量，返回 (状态码, 回答或出错说明)。不限次数：同一段文字只付一次钱，花费另有上限。"""
+        if not (service := self.services.get(VECTORS)):
+            return 404, "计划里没有写向量模型。在 model 里加上 embedding 就能用"
+        if body.get("model", service["name"]) != service["name"]:
+            return 403, f"这次实验算向量固定用 {service['name']}，不能换成 {body['model']}"
+        if not (texts := body.get("input")):
+            return 400, "input 是空的，没有要算的文字"
+        if not isinstance(texts, list) or isinstance(texts[0], int):  # 只有一段，有的库会先把它切成 token 编号
+            texts = [texts]
+        rest = {k: v for k, v in body.items() if k not in ("input", "encoding_format", "user")} | {"model": service["name"]} | service.get("options", {})
+        names = [hashlib.sha256(json.dumps([service["url"], rest, text], sort_keys=True).encode()).hexdigest() for text in texts]
+        try:
+            found, _ = self.answers.get_many(dict(zip(names, texts)), lambda wanted: self._embed(rest, wanted))
+        except Refused as error:
+            return 400, f"模型服务拒绝了这次提问：{error}"
+        except OSError as error:
+            self.trouble = str(error)
+            return 502, self.trouble
+        shown = (lambda text: text) if body.get("encoding_format") == "base64" else lambda text: array("f", b64decode(text)).tolist()
+        tokens = round(sum(found[name]["tokens"] for name in names))
+        return 200, {"object": "list", "model": service["name"], "usage": {"prompt_tokens": tokens, "total_tokens": tokens},
+                     "data": [{"object": "embedding", "index": i, "embedding": shown(found[name]["vector"])} for i, name in enumerate(names)]}
+
+    def _embed(self, rest, wanted):
+        """分批去算，算好一批交回一批。各家一次收几段差很多，从 10 段到 2048 段都有：被拒绝就对半分开再试，试出来的数一直用。"""
+        names, fits = list(wanted), len(wanted) <= self.answers.batch
+        if fits:
+            try:
+                yield self._embed_once(rest, wanted)
+                return
+            except Refused as error:
+                if len(names) == 1:
+                    raise Refused(f"{error}。这段文字的开头是 {str(wanted[names[0]])[:60]!r}") from error
+        half = (len(names) + 1) // 2
+        for part in (names[:half], names[half:]):
+            yield from self._embed(rest, {name: wanted[name] for name in part})
+        if fits:  # 对半分开就都行，说明是嫌多，不是哪段文字有问题
+            self.answers.batch = min(self.answers.batch, half)
+
+    def _embed_once(self, rest, wanted):
+        body = json.dumps(rest | {"input": list(wanted.values()), "encoding_format": "float"}, ensure_ascii=False)
+        reply = self._ask(VECTORS, body, "data")
+        rows = sorted(reply["data"], key=lambda row: row.get("index", 0))
+        if len(rows) != len(wanted):
+            raise OSError(f"向量服务收到 {len(wanted)} 段文字，只返回了 {len(rows)} 个向量")
+        usage = reply.get("usage") or {}
+        tokens = usage.get("prompt_tokens") or usage.get("total_tokens") or 0
+        if paid := tokens * self.services[VECTORS].get("price", 0) / 1e6:
+            self.answers.pay(paid)
+            with self.lock:
+                self.used["paid"] += paid
+                self.used["vectors"] += paid
+        sizes = [len(str(text)) + 1 for text in wanted.values()]  # 服务只说一共多少 token，按长短分摊到每一段
+        return {name: {"vector": _packed(row["embedding"]), "tokens": tokens * size / sum(sizes)} for name, row, size in zip(wanted, rows, sizes)}
+
+    def _ask(self, path, text, wanted):
+        """真的去问一次服务。wanted 是回答里必须有的那一项。"""
         self.answers.check()
-        request = Request(self.model.get("url", DEEPSEEK).rstrip("/") + "/chat/completions", text.encode(),
-                          {"Authorization": "Bearer " + self.key, "Content-Type": "application/json"})
+        head = {"Authorization": "Bearer " + self.keys[path]} if self.keys[path] else {}
+        request = Request(self.services[path].get("url", DEEPSEEK).rstrip("/") + path, text.encode(), head | {"Content-Type": "application/json"})
         for wait in (*WAITS, None):
             try:
                 with urlopen(request, timeout=120) as response:
                     reply = json.load(response)
-                if not isinstance(reply, dict) or not reply.get("choices"):
-                    raise ValueError("回答里没有 choices")
+                if not isinstance(reply, dict) or not reply.get(wanted):
+                    raise ValueError(f"回答里没有 {wanted}")
                 return reply
             except urllib.error.HTTPError as error:
                 said = f"HTTP {error.code} {error.read().decode(errors='replace')[:200]}"
@@ -245,6 +353,11 @@ class Gate:
             if wait is None:
                 raise OSError(f"模型服务一直没有正常回答：{said}")
             time.sleep(wait)
+
+
+def _packed(vector):
+    """存成 base64，每个数 4 字节，比写成小数省一半多的地方。有的服务直接就给这种。"""
+    return vector if isinstance(vector, str) else b64encode(array("f", vector).tobytes()).decode()
 
 
 def _as_stream(reply, options):
