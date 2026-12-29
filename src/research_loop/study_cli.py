@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from research_loop import plan as planning
-from research_loop.commits import left_out, may_have_seen, read_commits
+from research_loop.commits import describe, read_commits
 from research_loop.explore import explore
 from research_loop.gate import key_for, money
 from research_loop.study import StudyError, deepseek_write, load_plan, run, schedule
@@ -60,7 +60,7 @@ def explore_lines(view):
     for item in view["ideas"]:
         gap = item.get("screen")
         change = "" if gap is None else "，初看没有变化" if gap == 0 else f"，初看{'改善' if gap > 0 else '变差'} {abs(gap):.4g}"
-        found = _found(item["proof"], item["cost"], before) if item["proof"] else None
+        found = _found(item, before) if item["proof"] else None
         before = item.get("cost") or before
         name = f"{item['commit']} " if item["commit"] else ""
         lines.append(f"{item['index'] + 1}. {name}{item['idea']}\n   "
@@ -81,11 +81,12 @@ def explore_lines(view):
     return lines
 
 
-def _found(proof, cost, before):
+def _found(item, before):
     """复验的结果：说法、差距、区间，以及费用变成上一版的几倍。"""
+    proof = item["proof"]
     said = proof["verdict"] or ("单独得到证实" if proof["proven"] else "没有单独证实")
     if not proof["looks"]:
-        return f"{said}：{(proof['error'] or '')[:200]}"
+        return f"{said}：{item.get('why', '')}"
     look = proof["looks"][-1]
     if "items" not in look:
         count = f"{look['seeds']} 个种子"
@@ -94,17 +95,19 @@ def _found(proof, cost, before):
     else:
         count = f"{look['items']} 道题" + ("的得分全都没变" if "changed" in look else "")
     text = f"{said}：{look['diff']:+.3f}（{look['low']:+.3f} 至 {look['high']:+.3f}），{count}"
-    if times := cost_change(cost, before):
+    if times := cost_change(item["cost"], before):
         text += f"，费用是上一版的 {times:.2g} 倍"
+    if slips := item.get("slips"):
+        text += f"。有 {slips['count']} 道题出错，算没答对：{slips['why']}"
     return text
 
 
 def cost_change(cost, before):
-    """没写单价时按 token 数算。"""
+    """费用是原来的几倍，差不到 5% 就不提。没写单价时按 token 数算。"""
     if not cost or not before:
         return None
     new, old = (c.get("price") or c["input"] + c["output"] for c in (cost, before))
-    return new / old if old else None
+    return new / old if old and abs(new / old - 1) >= .05 else None
 
 
 def as_lines(view):
@@ -150,7 +153,7 @@ def handle(args, journal):
             args.study = _full_id(journal, args.study)
         past = any_overview(journal, args.study) if args.command == "resume" else {}
         if args.command in ("explore", "audit") or past.get("kind") == "explore":
-            plan, files = (past["plan"], None) if past else planning.load_plan(args.plan)
+            plan, files = (past["plan"], None) if past else planning.load_plan(args.plan, getattr(args, "span", None))
             agent, checking = plan.get("agent"), args.command == "audit" or past.get("audit")
             asks = not checking or getattr(args, "untangle", False)
             if asks and not agent and not Path(os.environ.get("RESEARCH_MODEL_ENV", "")).is_file():
@@ -161,19 +164,17 @@ def handle(args, journal):
                 except OSError as error:
                     raise StudyError(str(error)) from error
             if not past and plan["questions"]:
-                tell(about(plan))
+                for line in about(plan):
+                    tell(line)
             if not past and plan["model"] and "budget" not in plan["model"]:
                 tell("注意：计划里没有写 budget，问模型的花费没有上限。")
             who = f"你指定的智能体（{' '.join(agent)[:60]}…）" if agent else "DeepSeek"
             if args.command == "audit":
                 files, commits = read_commits(plan, args.span)
-                if others := left_out(plan, args.span):
-                    more = f" 等 {len(others)} 个文件" if len(others) > 5 else ""
-                    tell(f"注意：这些提交还改了 {'、'.join(others[:5])}{more}，不在 editable 里，不算进来，一律用现在的版本。")
-                if may_have_seen(plan, args.span):
-                    tell(f"注意：{plan['questions']} 也在仓库里，写这些提交的 AI 可能见过答案。最好换一张它没见过的表。")
-                tell(f"逐个复验 {len(commits)} 个提交。只取其中的 {'、'.join(plan['editable'])}。你的仓库不会被改动。"
-                     + (f"遇到拆不开的提交，会把代码发给{who}。" if args.untangle else ""))
+                for line in describe(plan, args.span, files, commits):
+                    tell(line)
+                if args.untangle:
+                    tell(f"遇到拆不开的提交，会把它们改过的文件发给{who}。")
                 study = explore(journal, plan, files, isolated=not args.no_isolation, tell=tell, commits=commits,
                                           untangle=args.untangle)
             elif args.command == "explore":
@@ -210,8 +211,7 @@ def handle(args, journal):
             if not (view["conclusion"] or {}).get("held"):
                 print("注意：这些改动没有通过全部检验，不建议采用", file=sys.stderr)
             if args.proven and view["lean"]:
-                gone = "、".join(map(str, view["lean"]["gone"]))
-                print(f"这是精简版，已去掉第 {gone} 个改动。在 git apply 之前先回到改动前的版本", file=sys.stderr)
+                print(f"这是精简版，已去掉第 {view['lean']['gone_text']} 个改动。在 git apply 之前先回到改动前的版本", file=sys.stderr)
             elif args.proven and view["proven_diff"]:
                 print(f"已去掉末尾 {view['unproven_tail']} 个没有单独证实的改动。这个版本没有单独上过测试集", file=sys.stderr)
             print(args.proven and view["proven_diff"] or view["diff"], end="")

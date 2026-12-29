@@ -17,9 +17,8 @@ def search(lab, original, propose):
     """反复提想法、改代码，初看更好就留下。返回每次留下后的完整代码，第一份是原来的。"""
     plan = lab.plan
     (base,), rows = lab.values((original,), "dev", range(plan["screen_seeds"]))
-    error = next((r["error"] for r in rows[0] if r["status"] != "ok"), None)
-    if error:
-        raise StudyError(f"原来的代码就跑不通，请先修好：{error}")
+    for row in sorted(rows[0], key=lambda row: row["status"] == "ok")[:1]:  # 有没跑通的就先看它
+        lab.check_first(row, "原来的代码")
     lab.tell(f"原来的代码：{plan['metric']} {shown(plan, mean(base)):.4g}")
 
     chain, tried, history = [original], {code_id(original)}, []

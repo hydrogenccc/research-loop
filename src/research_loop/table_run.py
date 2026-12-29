@@ -5,8 +5,10 @@ import inspect
 import json
 import os
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
@@ -18,20 +20,45 @@ def ask(prompt, **options):
     body = {"model": os.environ["OPENAI_MODEL"], "messages": messages, "temperature": 0, **options}
     request = Request(os.environ["OPENAI_BASE_URL"] + "/chat/completions", json.dumps(body).encode(),
                       {"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"], "Content-Type": "application/json"})
-    with urlopen(request, timeout=100) as response:
-        return json.load(response)["choices"][0]["message"]["content"]
+    try:
+        with urlopen(request) as response:  # 整次运行有时限，这里不另设
+            return json.load(response)["choices"][0]["message"]["content"]
+    except HTTPError as error:  # 窗口会写明为什么拒绝，只有状态码的话看不懂
+        raise RuntimeError(f"{error.code} {json.load(error)['error']['message']}") from None
+
+
+class Settle:
+    """异步函数返回的不是答案，要等它做完。都放进同一个循环里等，它们才能共用一个客户端。"""
+
+    def __init__(self):
+        self.lock, self.loop = threading.Lock(), None
+
+    def __call__(self, found):
+        if not inspect.isawaitable(found):
+            return found
+        import asyncio
+
+        async def wait():
+            return await found
+        with self.lock:
+            if self.loop is None:
+                self.loop = asyncio.new_event_loop()
+                threading.Thread(target=self.loop.run_forever, daemon=True).start()
+        return asyncio.run_coroutine_threadsafe(wait(), self.loop).result()
 
 
 def main(input_dir, output_dir, call, _seed):
-    sys.path.insert(0, os.getcwd())
     module, _, name = call.rpartition(".")
-    function = getattr(importlib.import_module(module), name)
+    here = Path.cwd()
+    beside = here.joinpath(*module.split(".")[:-1])  # 入口所在的文件夹。不是包的话，里面的文件会直接互相引用
+    sys.path[:0] = dict.fromkeys(map(str, [here, here / "src", *([] if (beside / "__init__.py").exists() else [beside])]))
+    function, settle = getattr(importlib.import_module(module), name), Settle()
     takes = inspect.signature(function).parameters
     takes_all = any(p.kind is p.VAR_KEYWORD for p in takes.values())
 
     def one(row):
         try:
-            return {"answer": function(**{k: v for k, v in (row | {"ask": ask}).items() if takes_all or k in takes})}
+            return {"answer": settle(function(**{k: v for k, v in (row | {"ask": ask}).items() if takes_all or k in takes}))}
         except Exception as error:  # 一道题出错，只算这一道没答对
             return {"error": f"{type(error).__name__}: {error}"[:300]}
 

@@ -26,8 +26,8 @@ from research_loop.plan import DEFAULTS
 HERE = Path(__file__).parent
 IDEAS, REPEATS, START = 12, 200, 0.5
 NONE = .002  # 影响不到 0.2 个百分点的当作没有影响
-PLAN = DEFAULTS | {"goal": "模拟", "metric": "accuracy", "editable": ["agent.txt"], "locked": {}, "folder": ".", "ideas": IDEAS,
-                   "workers": 1, "by_item": True, "screen_seeds": 1, "test_seeds": 12, "lean_seeds": 6}
+PLAN = DEFAULTS | {"goal": "模拟", "metric": "accuracy", "editable": ["agent.txt"], "locked": {}, "entry": [], "folder": ".",
+                   "ideas": IDEAS, "workers": 1, "by_item": True, "screen_seeds": 1, "test_seeds": 12, "lean_seeds": 6}
 EMPTY = {"agent.txt": "\n\n\n".join(f"第 {i} 处：" for i in range(IDEAS)) + "\n"}
 
 

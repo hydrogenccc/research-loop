@@ -60,6 +60,8 @@ def _prompt(plan, files, history, broken, in_folder=False):
         f"{answer}试过的想法和结果：{json.dumps(history, ensure_ascii=False)}\n")
     if plan.get("afford"):
         prompt += f"问模型的花费：现在每千题约 {money(plan['afford']['now'])}，改完后不能超过 {money(plan['afford']['most'])}，不然剩下的钱不够检验它。\n"
+    if plan.get("readable"):
+        prompt += f"代码旁边还有这些文件，能用不能改：{'、'.join(plan['readable'][:30])}\n"
     if plan.get("notes"):
         prompt += f"现在的代码在开发题上的情况：\n{plan['notes']}\n"
     return prompt + (f"{draft}请修好它，不要换想法。" if broken else "请提出一个没试过的新改动。")

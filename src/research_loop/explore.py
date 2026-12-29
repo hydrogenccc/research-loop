@@ -14,8 +14,9 @@ from uuid import uuid4
 
 from research_loop import sandbox
 from research_loop.campaign import Artifact, Stage
-from research_loop.lab import ERROR_RATE, KEPT, Lab
-from research_loop.plan import check_model, code_id, digest
+from research_loop.commits import apply
+from research_loop.lab import CONFIRM_START, ERROR_RATE, KEPT, Lab
+from research_loop.plan import check_model, code_id, digest, with_modules
 from research_loop.propose import agent_propose, deepseek_propose
 from research_loop.prove import lean, prove, report
 from research_loop.prove_seeds import confirm, finish
@@ -33,6 +34,10 @@ def explore(journal, plan=None, files=None, study_id=None, propose=None, isolate
     """
     if study_id is None:
         _check_isolation(isolated)
+        if not commits:
+            given, plan = plan["readable"], with_modules(plan, files)
+            if more := [name for name in plan["readable"] if name not in given]:
+                tell(f"代码还引用了 {'、'.join(more)}，会一起带上，AI 改不了。想让它也能改，就写进 editable。")
         study_id = str(uuid4())
         journal.create_campaign(study_id, plan["goal"], datetime.now(UTC).isoformat())
         journal.append_artifact(Artifact.create(study_id, Stage.QUESTION,
@@ -58,6 +63,7 @@ def explore(journal, plan=None, files=None, study_id=None, propose=None, isolate
         "look_at": "每批都看" if plan.get("by_item") else schedule(plan), "error_rate": ERROR_RATE,
         "test": "封存到最后，分批打开，只用来复验" if plan.get("by_item") else "封存到最后，只运行一次"})
     if start.get("commits"):
+        _check_start(lab, original)
         chain = _replay(lab, original, start["commits"])
     else:
         chain = search(lab, original, propose)
@@ -72,16 +78,23 @@ def explore(journal, plan=None, files=None, study_id=None, propose=None, isolate
     return study_id
 
 
+def _check_start(lab, files):
+    """起点那一版先单独跑一批：它跑不起来，后面的比较都没有意义。这一批本来就要跑，不多花时间和钱。"""
+    split, seed = ("test", 0) if lab.plan["by_item"] else ("dev", CONFIRM_START)
+    lab.check_first(lab.values((files,), split, [seed])[1][0][0], "起点那一版")
+
+
 def _replay(lab, original, commits):
     """把 Git 里的提交当成已经留下的改动，记进记录。"""
     chain = [original]
     for index, commit in enumerate(commits):
+        files = apply(chain[-1], commit["files"])
         lab.once(Stage.HYPOTHESES, f"idea-{index}-1", lambda: {
             "kind": "idea", "index": index, "attempt": 1, "idea": commit["title"], "commit": commit["id"],
             "files": commit["files"], "error": None, "base": code_id(chain[-1]), "calls": [], "seconds": 0})
         lab.once(Stage.ANALYSIS, f"verdict-{index}", lambda: {
-            "kind": "verdict", "index": index, "outcome": KEPT, "code": code_id(commit["files"]), "screen": None, "error": None})
-        chain.append(commit["files"])
+            "kind": "verdict", "index": index, "outcome": KEPT, "code": code_id(files), "screen": None, "error": None})
+        chain.append(files)
     return chain
 
 
@@ -97,9 +110,14 @@ def _opened_before(journal, study_id, plan, commits):
         other = first.get("explore")
         if commits and first.get("commits") == commits and other["test_seeds"] == plan["test_seeds"]:
             continue
-        if other and all(other[k] == plan[k] for k in ("folder", "prepare", "locked")):
-            count += any(r["content"].get("split") == "test" for r in records)
+        if other and _exam(other) == _exam(plan):  # 一次都没跑通的不算看过
+            count += any(r["content"].get("split") == "test" and r["content"]["row"]["status"] == "ok" for r in records)
     return count
+
+
+def _exam(plan):
+    """出题的命令，和它用到的文件的内容。这些都一样，出的就是同样的题。"""
+    return plan["folder"], plan["prepare"], {part: plan["locked"][part] for part in plan["prepare"] if part in plan["locked"]}
 
 
 def _check_isolation(isolated):

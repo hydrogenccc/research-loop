@@ -8,8 +8,17 @@ from tempfile import TemporaryDirectory
 from research_loop.campaign import Stage
 from research_loop.check import HOLDS, REFUTED, UNCLEAR, judge
 from research_loop.journal import Journal
-from research_loop.study import (WAITING, StudyError, decide, latest, load_plan, overview, run,
-                                 schedule, text_problems)
+from research_loop.study import (
+    WAITING,
+    StudyError,
+    decide,
+    latest,
+    load_plan,
+    overview,
+    run,
+    schedule,
+    text_problems,
+)
 
 # GAP 是 new 的优势；CRASH 里的种子会让 new 崩溃；每次运行都记一行，用来数跑了几次。
 SCRIPT = """

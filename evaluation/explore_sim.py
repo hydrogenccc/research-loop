@@ -16,7 +16,7 @@ from research_loop.view import overview
 
 HERE = Path(__file__).parent
 IDEAS, REPEATS = 20, 400
-PLAN = DEFAULTS | {"goal": "模拟", "metric": "m", "editable": ["m.txt"], "locked": {}, "folder": ".",
+PLAN = DEFAULTS | {"goal": "模拟", "metric": "m", "editable": ["m.txt"], "locked": {}, "entry": [], "folder": ".",
                    "ideas": IDEAS, "workers": 1}
 
 

@@ -46,7 +46,7 @@ def key_for(model):
     name, path = model.get("key", "DEEPSEEK_API_KEY"), os.environ.get("RESEARCH_MODEL_ENV", "")
     found = (dotenv_values(path, interpolate=False).get(name) if Path(path).is_file() else None) or os.environ.get(name)
     if not found:
-        raise OSError(f"没有找到 {name}。请填进 .env，再把 RESEARCH_MODEL_ENV 指向它")
+        raise OSError(f"没有找到密钥 {name}。把它设成环境变量，或者填进 .env 再把 RESEARCH_MODEL_ENV 指向它")
     return found
 
 
@@ -135,6 +135,8 @@ class Gate:
         # 前几项按代码问了多少算，不管是不是重复的；paid 是真花出去的钱，重复的提问不另花钱
         self.used = {"calls": 0, "reused": 0, "input": 0, "cached": 0, "output": 0, "paid": 0}
         self.trouble = None  # 模型服务本身出了故障。这时不能怪到代码头上
+        self.over = 0  # 次数用完以后又问了几次
+        self.refused = ""  # 第一次拒绝提问的原因。有的库只报状态码，靠它才说得清
         self.unix = unix
         self.server = _Unix(str(unix), self._handler()) if unix else _Server(("127.0.0.1", 0), self._handler())
         self.port = None if unix else self.server.server_port
@@ -155,26 +157,30 @@ class Gate:
     def _handler(gate):
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
+                body = {}
                 try:
                     size = int(self.headers.get("Content-Length") or 0)
                     if not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + gate.token):
                         status, reply = 401, "密钥不对"
                     elif not self.path.endswith("/chat/completions"):
-                        status, reply = 404, "这个窗口只能问模型：/chat/completions"
+                        status, reply = 404, f"这个窗口只支持 /chat/completions，不支持 {self.path[:100].removeprefix('/v1')}"
                     elif not 0 < size <= BIGGEST:
                         status, reply = 413, f"一次提问不能超过 {BIGGEST} 字节"
                     else:
-                        status, reply = gate.answer(json.loads(self.rfile.read(size)))
+                        body = json.loads(self.rfile.read(size))
+                        status, reply = gate.answer(body)
                 except (ValueError, AttributeError, TypeError) as error:
                     status, reply = 400, f"提问的格式不对：{error}"
                 if isinstance(reply, str):
+                    gate.refused = gate.refused or reply
                     reply = {"error": {"message": reply, "type": "gate"}}
-                body = json.dumps(reply, ensure_ascii=False).encode()
+                stream = status == 200 and body.get("stream")
+                data = _as_stream(reply, body.get("stream_options")) if stream else json.dumps(reply, ensure_ascii=False).encode()
                 self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
+                self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(body)
+                self.wfile.write(data)
 
             def log_message(self, *_):
                 pass
@@ -185,12 +191,12 @@ class Gate:
         """返回 (状态码, 回答或出错说明)。"""
         if body.get("model", self.model["name"]) != self.model["name"]:
             return 403, f"这次实验固定用 {self.model['name']}，不能换成 {body['model']}"
-        if body.get("stream"):
-            return 400, "这个窗口不支持流式输出"
-        body = {k: v for k, v in body.items() if k != "stream"} | {"model": self.model["name"]} | self.model.get("options", {})
+        # 要流式输出的，也是一次问完再分段给它，这样回答才能记下来共用
+        body = {k: v for k, v in body.items() if k not in ("stream", "stream_options")} | {"model": self.model["name"]} | self.model.get("options", {})
         text = json.dumps(body, ensure_ascii=False)
         with self.lock:
             if self.used["calls"] >= self.model["calls"]:
+                self.over += 1
                 return 429, f"这次运行最多问 {self.model['calls']} 次模型，已经用完"
             self.used["calls"] += 1
             self.seen[text] += 1
@@ -239,6 +245,20 @@ class Gate:
             if wait is None:
                 raise OSError(f"模型服务一直没有正常回答：{said}")
             time.sleep(wait)
+
+
+def _as_stream(reply, options):
+    """把一次给全的回答写成流式的样子：先是内容，再是结束的原因。"""
+    head = {"id": reply.get("id", "gate"), "object": "chat.completion.chunk", "created": reply.get("created", 0), "model": reply.get("model", "")}
+    first, last = [], []
+    for index, choice in enumerate(reply["choices"]):
+        said = choice["message"] | {"tool_calls": [{"index": i} | call for i, call in enumerate(choice["message"].get("tool_calls") or [])]}
+        first.append({"index": index, "delta": {k: v for k, v in said.items() if k != "tool_calls" or v}, "finish_reason": None})
+        last.append({"index": index, "delta": {}, "finish_reason": choice.get("finish_reason", "stop")})
+    parts = [head | {"choices": first}, head | {"choices": last}]
+    if (options or {}).get("include_usage"):
+        parts.append(head | {"choices": [], "usage": reply.get("usage")})
+    return "".join(f"data: {part}\n\n" for part in [*(json.dumps(p, ensure_ascii=False) for p in parts), "[DONE]"]).encode()
 
 
 # 在 Linux 的隔离环境里先运行这一段：在里面开一个端口，把提问原样转给外面的窗口，再启动真正的命令。

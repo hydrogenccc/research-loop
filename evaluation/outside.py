@@ -25,12 +25,13 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+from itertools import accumulate
 from pathlib import Path
 from statistics import mean, stdev
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from research_loop.commits import read_commits
+from research_loop.commits import apply, read_commits
 from research_loop.lab import BETTER, BROKEN, UNSURE, WORSE
 from research_loop.plan import load_plan
 from research_loop.prove import watch
@@ -71,7 +72,7 @@ def one_run(name, place):
     if start == rev("rev-parse", "HEAD"):
         return {"name": name, "steps": [], "note": "公开的历史里只有起点，没有留下提交"}
     original, commits = read_commits(plan, f"{start}..HEAD")
-    chain = [original, *(c["files"] for c in commits)]
+    chain = list(accumulate((c["files"] for c in commits), apply, initial=original))
     with ThreadPoolExecutor(6) as pool:
         jobs = [{split: [pool.submit(run_once, plan, files, split, seed) for seed in seeds]
                  for split, seeds in (("dev", [0]), ("real", range(BATCHES)))} for files in chain]

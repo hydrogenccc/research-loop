@@ -12,7 +12,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from research_loop.check import ALIASES, CheckError, _flatten, _number, _pick, _rows, check
+from research_loop.check import (
+    ALIASES,
+    CheckError,
+    _flatten,
+    _number,
+    _pick,
+    _rows,
+    check,
+)
 from research_loop.check_report import as_html
 from research_loop.journal import DEFAULT, Journal
 from research_loop.study import StudyError
@@ -85,7 +93,7 @@ def studies(journal):
         verdict = end.get("verdict")
         if end and view.get("kind") == "explore":
             verdict = "有改进" if end.get("held") else "不能确认" if "held" in end else "没有找到改进"
-        out.append({"id": item["id"], "title": item["title"], "status": view["status"], "verdict": verdict})
+        out.append({"id": item["id"], "title": item["title"], "at": item["created_at"], "status": view["status"], "verdict": verdict})
     return out
 
 

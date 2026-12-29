@@ -21,7 +21,7 @@ from research_loop.lab import BETTER, UNSURE
 from research_loop.plan import load_plan
 from research_loop.runner import run_once
 from research_loop.study import StudyError
-from research_loop.study_cli import handle
+from research_loop.study_cli import as_lines, handle
 from research_loop.view import overview
 
 # 每道题的标准答案能从题目推出来；智能体有 LEVEL 的把握答对，同一道题的运气对每版代码都一样。
@@ -87,7 +87,83 @@ class TableTest(unittest.TestCase):
         read = [sys.executable, "-c", f"print(open({str(place)!r}, encoding='utf-8').read())"]
         self.assertIn("答案", subprocess.run(read, capture_output=True, text=True).stdout)
         self.assertNotIn("答案", subprocess.run(sandbox.hide(read, [place]), capture_output=True, text=True).stdout)
-        self.assertEqual(plan["prepare"][-1], "../secret.csv")
+        self.assertEqual(plan["prepare"][-2], "../secret.csv")
+
+    def rows(self, *rows, name="questions.jsonl"):
+        (self.root / name).write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
+
+    def audit(self, better, start=AGENT.format(level=.4), tell=lambda text: None, **more):
+        """起点是 start，只有一个提交，改成 better。返回结果和命令行里那一行。"""
+        plan, files = self.plan(start, **more)
+        commits = [{"id": "abc1234", "title": "改一下", "files": {"agent.py": better}}]
+        view = overview(self.journal, explore(self.journal, plan, files, isolated=False, commits=commits, tell=tell))
+        return view, "\n".join(as_lines(view))
+
+    def test_code_only_gets_the_columns_the_first_version_asked_for(self):
+        """表里有一列参考答案。提交把它加进参数直接抄，不能算改进。"""
+        self.rows(*({"question": f"q{i}", "gold_reason": f"因为{i}", "id": i, "answer": f"答案{i}"} for i in range(400)))
+        copy = "def answer(question, gold_reason):\n    return '答案' + gold_reason[2:]\n"
+        view, text = self.audit(copy, questions="questions.jsonl")
+        self.assertEqual(view["ideas"][0]["proof"]["verdict"], "运行失败")
+        self.assertIn("起点那一版没有用到的列，后来的版本也看不到", text)
+        self.assertEqual(view["plan"]["columns"], ["question"])
+        said = table.about(view["plan"])[-1]
+        self.assertIn("代码只看得到 question。表里的 gold_reason、id 不给它看", said)
+        view, _ = self.audit(copy, questions="questions.jsonl", columns=["question", "gold_reason"])  # 确实想给，写明就行
+        self.assertEqual(view["ideas"][0]["proof"]["verdict"], BETTER)
+
+    def test_all_columns_are_listed_when_the_function_takes_anything(self):
+        self.rows(*({"question": f"q{i}", "note": "x", "answer": "a"} for i in range(400)))
+        plan, _ = self.plan("def answer(**row):\n    return row['question']\n", questions="questions.jsonl")
+        self.assertEqual(plan["columns"], ["question", "note"])
+        self.assertIn("里面要是有参考答案，请在计划里用 columns 写明", table.about(plan)[-1])
+
+    def test_rows_that_look_the_same_to_the_code_are_one_question(self):
+        self.rows(*({"id": i, "question": f"q{i % 150}", "answer": f"答案{i % 150}"} for i in range(300)))
+        plan, _ = self.plan(questions="questions.jsonl")
+        self.assertEqual(sum(plan["shares"]), 150)  # 编号不同，题一样，不能既用来找改进又用来复验
+
+    def test_async_functions_are_waited_for_in_one_loop(self):
+        code = ("import asyncio\nloops = set()\n\n\nasync def answer(question):\n    loops.add(id(asyncio.get_running_loop()))\n"
+                "    await asyncio.sleep(0)\n    return '答案' + question[1:] if len(loops) == 1 else '换了循环'\n")
+        for isolated in {False, sandbox.available()}:
+            self.assertEqual(run_once(*self.plan(code), "dev", 0, isolated=isolated)["value"], 1)
+
+    def test_a_start_with_no_right_answer_is_pointed_out(self):
+        told = []
+        loud = "def answer(question):\n    return '答案' + question[1:] + '。'\n"
+        _, text = self.audit(loud + "\n", start=loud, tell=told.append)
+        self.assertRegex(told[0], "起点那一版一道题也没答对。.+答 '答案\\d+。'，标准答案 '答案\\d+'")
+        self.assertIn("改前改后都一道没答对，多半是答案的写法和标准答案对不上", text)
+
+    def test_questions_that_crash_are_counted(self):
+        crash = AGENT.format(level=1).replace("    return", "    if question.endswith('7'):\n        raise ValueError('不认识 7')\n    return")
+        told = []
+        view, text = self.audit(crash.replace("7", "9"), start=crash, tell=told.append)
+        self.assertRegex(told[0], "起点那一版有 \\d+ 道题出错，算没答对。ValueError: 不认识 7")
+        self.assertRegex(text, "有 \\d+ 道题出错，算没答对：ValueError: 不认识 9")
+        self.assertGreater(view["slips"]["count"], 0)
+
+    def test_a_judge_that_fails_on_some_answers_costs_only_those(self):
+        (self.root / "judge.py").write_text("def check(row, got):\n    return float(got == row['answer'] or 1 / 0)\n", encoding="utf-8")
+        row = run_once(*self.plan(check="judge.py"), "dev", 0, isolated=False)
+        self.assertEqual((row["status"], row["errors"]["first"]), ("ok", "judge.py 出错：ZeroDivisionError: division by zero"))
+        self.assertAlmostEqual(row["value"], 1 - row["errors"]["count"] / 80)
+        (self.root / "judge.py").write_text("def check(row, got):\n    return 1 / 0\n", encoding="utf-8")
+        self.assertIn("judge.py 每道题都出错", run_once(*self.plan(check="judge.py"), "dev", 0, isolated=False)["error"])
+
+    def test_tables_saved_by_chinese_excel_can_be_read(self):
+        text = "question,answer\n" + "".join(f"第{i}题,答案{i}\n" for i in range(400))
+        (self.root / "gbk.csv").write_text(text, encoding="gbk")
+        plan, files = self.plan("def answer(question):\n    return '答案' + question[1:-1]\n", questions="gbk.csv")
+        self.assertEqual(run_once(plan, files, "test", 0, isolated=False)["value"], 1)
+        self.assertIn("按 GBK 读的，第一题是 {\"question\": \"第0题\"}", table.about(plan)[1])
+
+    def test_numbers_are_compared_as_numbers(self):
+        for got, want, right in ((3.0, 3, True), (3, "3.0", True), ("3", 3, True), ("007", "7", False), ("约 3", 3, False),
+                                 (12345678901234567, "12345678901234568", False), (True, "True", True), (None, "3", False)):
+            with self.subTest(got=got, want=want):
+                self.assertIs(table.same(got, want), right)
 
     def test_every_question_is_used_once(self):
         self.table(1000)
@@ -133,11 +209,15 @@ class TableTest(unittest.TestCase):
         self.assertEqual((row["status"], row["model"]["calls"], len(row["items"])), ("ok", 20, 20), row.get("error"))
         body = upstream.asked[0][1]
         self.assertEqual((body["temperature"], body["max_tokens"], body["messages"][0]["content"][:3]), (0, 5, "答：q"))
-        self.assertIn("一共最多问 240 次", plan["context"])
+        self.assertIn("一共最多问 800 次", plan["context"])
+        self.assertEqual(plan["timeout"], 420)  # 80 道题，一次同时答 12 道，一轮给一分钟
+        with patch.dict(os.environ, {"FAKE_KEY": "k", "RESEARCH_MODEL_ENV": "", "NO_PROXY": "127.0.0.1"}):
+            with self.assertRaisesRegex(StudyError, "把每次运行能问的 5 次模型用完了.+把 calls 写大一些"):
+                self.audit("def answer(question, ask):\n    return ask('换个问法：' + question)\n",
+                           start="def answer(question, ask):\n    return ask(question)\n", model=model | {"calls": 5})
 
     def test_calling_the_function_the_wrong_way_is_explained(self):
         for code, message in (("def answer(question, ask):\n    return ask(question)\n", "计划里没有写 model，不能用 ask"),
-                              ("def answer(text):\n    return text\n", "missing 1 required positional argument: 'text'"),
                               ("def reply(question):\n    return question\n", "has no attribute 'answer'")):
             with self.subTest(message):
                 self.assertIn(message, run_once(*self.plan(code), "dev", 0, isolated=False)["error"])
@@ -154,14 +234,31 @@ class TableTest(unittest.TestCase):
                 self.assertIn("到这里就够了", err.getvalue())
                 self.assertEqual(out.getvalue().count("没有写 budget"), count)
 
+    @unittest.skipUnless(sandbox.available(), "这台电脑没有可用的隔离环境")
+    def test_a_readable_folder_brings_every_file_in_it(self):
+        (self.root / "知识库" / "常见 问题").mkdir(parents=True)
+        for name, text in (("知识库/a.txt", "甲"), ("知识库/常见 问题/b.md", "乙"), ("知识库/.DS_Store", "丙")):
+            (self.root / name).write_text(text, encoding="utf-8")
+        plan, files = self.plan("from pathlib import Path\n\n\ndef answer(question):\n"
+                                "    return ''.join(sorted(p.read_text() for p in Path('知识库').rglob('*') if p.is_file()))\n", readable=["知识库"])
+        self.assertEqual(plan["readable"], ["知识库/a.txt", "知识库/常见 问题/b.md"])
+        self.assertLessEqual(set(plan["readable"]), plan["locked"].keys())
+        self.assertIn("乙甲", str(run_once(plan, files, "dev", 0)["sample"]))
+        with self.assertRaisesRegex(StudyError, "不能写整个文件夹"):
+            self.plan(readable=["."])
+
     def test_problems_are_explained(self):
         (self.root / "empty.csv").write_text("question,answer\n" + "q,\n" * 200, encoding="utf-8")
-        (self.root / "gbk.csv").write_text("question,answer\n" + "问题,答案\n" * 200, encoding="gbk")
+        (self.root / "bytes.csv").write_bytes(b"question,answer\n" + b"\xff\xff,1\n" * 200)
         self.table(90, "few.csv")
         for more, message in (({"questions": "few.csv"}, "只有 90 道题"), ({"questions": "empty.csv"}, "第 1 道题没有 answer"),
-                              ({"questions": "gbk.csv"}, "UTF-8"), ({"questions": "no.csv"}, "读不出来"),
+                              ({"questions": "bytes.csv"}, "UTF-8 或 GBK"), ({"questions": "no.csv"}, "读不出来"),
                               ({"readable": ["questions.csv"]}, "不能放进 editable 或 readable"),
-                              ({"by_item": True, "metric": "x"}, "不用再写 metric、by_item")):
+                              ({"by_item": True, "metric": "x"}, "不用再写 metric、by_item"), ({"call": "answer"}, "call 要写成 文件.函数"),
+                              ({"call": "bot.reply"}, "找不到 bot.py"), ({"columns": ["answer"]}, "answer 不能给代码看"),
+                              ({"agent": "def answer(text):\n    return text\n"}, "要 text，题目表里没有这一列。.+表里有 question"),
+                              ({"agent": "def answer(question, answer):\n    return answer\n"}, "answer，这一列是标准答案"),
+                              ({"agent": "def answer(q=1):\n    return q\n"}, "没有用到题目表里的列")):
             with self.subTest(message), self.assertRaisesRegex(StudyError, message):
                 self.plan(**more)
         if sys.platform == "darwin":

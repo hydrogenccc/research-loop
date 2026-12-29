@@ -17,6 +17,7 @@ from research_loop.lab import COSTLY, KEPT
 from research_loop.plan import load_plan
 from research_loop.runner import run_once
 from research_loop.study import StudyError
+from research_loop.trouble import explain
 from research_loop.view import overview
 
 TASK = """
@@ -209,9 +210,35 @@ class GateTest(unittest.TestCase):
             self.assertEqual(post(window, hello, token="猜的".encode().hex()), 401)
             self.assertEqual(post(window, hello | {"model": "big"}), 403)
             self.assertEqual(post(window, hello, path="/files"), 404)
-            self.assertEqual(post(window, hello | {"stream": True}), 400)
             self.assertEqual(post(window, ["不是对象"]), 400)
         self.assertEqual(len(self.upstream.asked), 1)
+
+    def test_streaming_code_gets_the_same_answer_in_pieces(self):
+        hello = {"messages": [{"role": "user", "content": "你好"}]}
+
+        def ask(window, body):
+            env = window.env()
+            request = Request(env["OPENAI_BASE_URL"] + "/chat/completions", json.dumps(body).encode(), {"Authorization": "Bearer " + env["OPENAI_API_KEY"]})
+            with urlopen(request, timeout=10) as response:
+                return response.headers["Content-Type"], response.read().decode()
+        answers = Answers()
+        with Gate(self.model, "real-key", answers, "x") as window:
+            kind, text = ask(window, hello | {"stream": True, "stream_options": {"include_usage": True}})
+        parts = [line.removeprefix("data: ") for line in text.split("\n\n") if line]
+        self.assertEqual((kind, parts[-1]), ("text/event-stream", "[DONE]"))
+        first, last, usage = map(json.loads, parts[:-1])
+        self.assertEqual((first["choices"][0]["delta"]["content"], last["choices"][0]["finish_reason"]), ("1", "stop"))
+        self.assertEqual(usage["usage"]["prompt_tokens"], 10)
+        with Gate(self.model, "real-key", answers, "x") as window:  # 改成不用流式，问的还是同一句，回答共用
+            self.assertEqual(json.loads(ask(window, hello)[1])["choices"][0]["message"]["content"], "1")
+        self.assertEqual((len(self.upstream.asked), "stream" in self.upstream.asked[0][1]), (1, False))
+
+    def test_why_the_window_refused_is_told(self):
+        plan, files = self.plan("甲")
+        wrong = {"agent.py": files["agent.py"].replace("/chat/completions", "/embeddings")}
+        row = run_once(plan, wrong, "dev", 0, False, Answers())
+        self.assertIn("只支持 /chat/completions，不支持 /embeddings", row["error"])
+        self.assertRegex(explain(plan, row["error"]), "HTTP Error 404.+问模型时被拒绝：.+不支持 /embeddings。向量可以事先算好")
 
     def test_many_questions_at_once(self):
         with Gate(self.model | {"calls": 200}, "real-key", Answers(), "x") as window:

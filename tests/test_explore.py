@@ -13,7 +13,7 @@ from research_loop import sandbox
 from research_loop.check import t_quantile
 from research_loop.explore import explore
 from research_loop.journal import Journal
-from research_loop.lab import BROKEN, DROPPED, KEPT, NO_ANSWER, REPEATED
+from research_loop.lab import BROKEN, DROPPED, KEPT, NO_ANSWER, REPEATED, listed
 from research_loop.plan import load_plan
 from research_loop.prove_seeds import TEST_START, _hopeless
 from research_loop.study import WAITING, StudyError
@@ -90,6 +90,10 @@ class ExploreTest(unittest.TestCase):
             with self.subTest(start=start, proven=extra), redirect_stdout(out), redirect_stderr(out):
                 self.assertEqual(handle(Namespace(command="diff", study=start, proven=extra), self.journal), code)
             self.assertIn(words, out.getvalue())
+
+    def test_long_runs_of_numbers_are_shortened(self):
+        for numbers, text in (([2], "2"), ([2, 3], "2、3"), ([2, 3, 4], "2～4"), ([1, 3, 4, 6, 7, 8], "1、3、4、6～8")):
+            self.assertEqual(listed(numbers), text)
 
     def test_unproven_tail_can_be_left_out(self):
         study, view = self.go(model(1), model(TINY))
@@ -289,18 +293,40 @@ class ExploreTest(unittest.TestCase):
             explore(self.journal, plan, files, propose=self.propose(model(1)))
         self.assertEqual(self.journal.list_campaigns(), [])
 
+    def test_modules_the_code_imports_come_along(self):
+        """model.py 引用 level.py，计划里没有写它。以前会直接跑不起来。"""
+        (self.root / "level.py").write_text("LEVEL = 0\n")
+        code = "from level import LEVEL\n" + MODEL.format(level="LEVEL + {}")
+        (self.root / "model.py").write_text(code.replace("{}", "0"))
+        plan, files = self.plan()
+        told = []
+        study = explore(self.journal, plan, files, propose=self.propose({"model.py": code.replace("{}", "1")}), isolated=False, tell=told.append)
+        view = any_overview(self.journal, study)
+        self.assertEqual((self.outcomes(view), view["conclusion"]["held"]), ([KEPT], True))
+        self.assertIn("代码还引用了 level.py，会一起带上，AI 改不了", told[0])
+        self.assertIn("level.py", view["plan"]["locked"])  # 中途改了它，前后就不能比了
+        self.assertEqual(list(files), ["model.py"])  # 不会当成可以改的发给模型
+
+    def test_code_may_write_next_to_itself(self):
+        log = "open('run.log', 'w').write('x')\n"  # 日志和缓存常常写在当前文件夹
+        (self.root / "model.py").write_text(log + model(0)["model.py"])
+        _, view = self.go({"model.py": log + model(1)["model.py"]}, isolated=sandbox.available())
+        self.assertEqual(self.outcomes(view), [KEPT])
+        self.assertFalse((self.root / "run.log").exists())
+
     def test_bad_plans_are_refused(self):
         for changes, words in (
                 ({"seeds": 3}, "不认识的字段"), ({"editable": ["task.py"]}, "不能让智能体修改"),
                 ({"editable": ["../x.py"]}, "找不到"), ({"goal": " "}, "缺少 goal"),
                 ({"run": ["{python}", "model.py", "{input}", "{output}", "{seed}", "{answer}"]}, "不能有 {answer}"),
-                ({"screen_seeds": 1}, "screen_seeds"), ({"max_seeds": 4}, "max_seeds")):
+                ({"screen_seeds": 1}, "screen_seeds"), ({"max_seeds": 4}, "max_seeds"), ({"editable": ["."]}, "不能写整个文件夹"),
+                ({"model": "small"}, "model 要写成对象"), ({"editable": "model.py"}, "editable 要写成文字数组")):
             with self.subTest(words), self.assertRaisesRegex(StudyError, words):
                 self.plan(**changes)
 
     def test_broken_starting_code_stops_at_once(self):
         (self.root / "model.py").write_text("raise SystemExit('坏')")
-        with self.assertRaisesRegex(StudyError, "原来的代码就跑不通"):
+        with self.assertRaisesRegex(StudyError, "原来的代码就跑不起来，没法比较。退出码 1：坏"):
             self.go(model(1))
 
 

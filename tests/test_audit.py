@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from research_loop import lab, sandbox
-from research_loop.commits import left_out, read_commits
+from research_loop.commits import apply, describe, read_commits
 from research_loop.explore import explore
 from research_loop.journal import Journal
 from research_loop.lab import BETTER, BROKEN, UNSURE, WORSE
@@ -57,6 +57,7 @@ level = float(file.read_text()) if file.exists() else .4
 questions = json.load(open(sys.argv[1] + "/x.json"))
 json.dump({q: int(random.Random(q).random() < level) for q in questions}, open(sys.argv[2] + "/y.json", "w"))
 """
+IMPORTS = AGENT.format(level=0, note="").replace("LEVEL = 0  # \n", "from level import LEVEL\n")
 # 两个开关挨着写，改了一个就没法单独去掉另一个。
 TANGLED = PARTS.replace("\n\n\nB", "\nB")
 
@@ -176,6 +177,84 @@ class AuditTest(unittest.TestCase):
         subprocess.run(["git", "-C", self.root, "apply"], input=view["lean"]["diff"], check=True, text=True)
         self.assertEqual([p.name for p in folder.iterdir()], ["level.txt"])  # 补丁能直接用，也只带上有用的文件
 
+    def save(self, title, files):
+        for name, text in files.items():
+            (self.root / name).parent.mkdir(exist_ok=True)
+            (self.root / name).write_text(text, encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-qm", title)
+
+    def change_plan(self, **more):
+        plan = json.loads((self.root / "plan.json").read_text(encoding="utf-8"))
+        (self.root / "plan.json").write_text(json.dumps(plan | more), encoding="utf-8")
+
+    def test_files_the_code_imports_are_counted_even_if_they_are_new(self):
+        """计划只写了 agent.py，而且像 GitHub Action 那样停在主分支上，那里还没有 level.py。"""
+        self.save("拆成两个文件", {"agent.py": IMPORTS, "level.py": "LEVEL = .4\n"})
+        self.save("只改被引用的文件", {"level.py": "LEVEL = .7\n"})
+        self.git("switch", "-q", "--detach", "start")
+        view = self.audit("start..main")
+        self.assertEqual([(i["idea"], i["proof"]["verdict"]) for i in view["ideas"]], [("拆成两个文件", UNSURE), ("只改被引用的文件", BETTER)])
+        self.assertIn("+LEVEL = .7", view["ideas"][1]["diff"])
+
+    def test_text_files_named_in_the_code_are_counted(self):
+        read = AGENT.format(level=0, note="").replace("LEVEL = 0  # \n", 'LEVEL = float(open("提示词/水平.txt").read())\n')
+        self.save("只改文档", {"README.md": "你好\n"})
+        self.save("水平写进文件", {"agent.py": read, "提示词/水平.txt": ".7"})
+        plan, _ = load_plan(self.root / "plan.json")
+        files, commits = read_commits(plan, "start..main")
+        self.assertEqual([c["title"] for c in commits], ["水平写进文件"])
+        self.assertIn("还改了 README.md，代码里没有提到，没有算进来", describe(plan, "start..main", files, commits)[0])
+        self.assertEqual(self.audit()["ideas"][0]["proof"]["verdict"], BETTER)
+
+    def test_a_file_no_longer_used_is_not_deleted_by_the_patch(self):
+        self.save("起点就有两个文件", {"agent.py": IMPORTS, "level.py": "LEVEL = .4\n"})
+        self.git("branch", "-f", "start")
+        self.commit(.7, "不再引用 level.py")
+        view = self.audit()
+        self.assertEqual(view["ideas"][0]["proof"]["verdict"], BETTER)
+        self.assertNotIn("a/level.py", view["diff"])  # 它还在仓库里，别的代码可能要用
+
+    def test_an_adapter_that_is_in_no_commit_is_used_for_every_version(self):
+        self.save("起点", {"level.py": "LEVEL = .4\n"})
+        self.git("branch", "-f", "start")
+        self.save("真的更好", {"level.py": "LEVEL = .7\n"})
+        (self.root / "adapter.py").write_text(IMPORTS, encoding="utf-8")  # 复验时才写的，没有提交
+        self.change_plan(editable=["level.py"], run=["{python}", "adapter.py", "{input}", "{output}", "{seed}"])
+        plan, _ = load_plan(self.root / "plan.json")
+        self.assertIn("adapter.py 不在这些提交里，每一版都用你文件夹里现在的。", describe(plan, "start..main", *read_commits(plan, "start..main")))
+        self.assertEqual(self.audit()["ideas"][0]["proof"]["verdict"], BETTER)
+
+    def test_readable_files_stay_as_they_are_now(self):
+        self.save("起点", {"agent.py": IMPORTS, "level.py": "LEVEL = .4\n"})
+        self.git("branch", "-f", "start")
+        self.save("改了只读的文件", {"level.py": "LEVEL = .7\n", "agent.py": IMPORTS + "# 顺手改一下\n"})
+        self.change_plan(readable=["level.py"])
+        plan, _ = load_plan(self.root / "plan.json")
+        files, commits = read_commits(plan, "start..main")
+        self.assertEqual((list(files), list(commits[0]["files"])), (["agent.py"], ["agent.py"]))
+        self.assertIn("还改了 level.py。它写在 readable 里", describe(plan, "start..main", files, commits)[0])
+
+    def test_a_start_that_cannot_run_stops_at_once_and_says_why(self):
+        for code, more, message in (
+                ("import not_installed\n", {}, "Python 环境里没有 not_installed"),
+                ("open('kb.json')\n", {}, "代码要用 kb.json，计划里没有写。把它写进 readable"),
+                ("import task\n", {}, "task.py 负责出题或打分，不给代码用"),
+                ("import socket; socket.create_connection(('1.1.1.1', 80), 2)\n", {}, "隔离环境不能联网"),
+                ("import time; time.sleep(9)\n", {"timeout": 1}, "在计划里把 timeout 写大一些")):
+            with self.subTest(message):
+                self.save("起点", {"agent.py": code, "kb.json": "{}"})
+                self.git("branch", "-f", "start")
+                self.commit(.7, message)
+                self.change_plan(**more)
+                with self.assertRaisesRegex(StudyError, f"起点那一版就跑不起来，没法比较。.*{message}"):
+                    self.audit()
+        self.change_plan(timeout=20)
+        self.commit(.4, "修好了")
+        self.git("branch", "-f", "start")
+        self.commit(.7, "真的更好")
+        self.assertNotIn("之前已经用过", self.audit()["conclusion"]["text"])  # 没跑通，不算看过考题
+
     def test_model_may_split_tangled_commits_only_when_allowed(self):
         self.parts("整理代码", TANGLED)
         self.git("branch", "-f", "start")
@@ -209,7 +288,10 @@ class AuditTest(unittest.TestCase):
 
     def versions(self):
         start = self.journal.list_artifacts(self.journal.list_campaigns()[0]["id"])[0]["content"]
-        return {code_id(start["files"]), *(code_id(c["files"]) for c in start["commits"])}
+        chain = [start["files"]]
+        for commit in start["commits"]:
+            chain.append(apply(chain[-1], commit["files"]))
+        return set(map(code_id, chain))
 
     def test_resume_gives_the_same_answer_without_running_again(self):
         self.commit(.7, "真的更好")
@@ -272,7 +354,7 @@ class AuditTest(unittest.TestCase):
         files, commits = read_commits(plan, "main..agent")
         self.assertIn("LEVEL = 0.4", files["agent.py"])
         self.assertEqual([c["title"] for c in commits], ["真的更好"])
-        self.assertEqual(left_out(plan, "main..agent"), [])
+        self.assertEqual(describe(plan, "main..agent", files, commits), ["逐个复验 1 个提交，算进来的文件：agent.py。你的仓库不会被改动。"])
 
     def test_nothing_shows_up_in_git_status(self):
         self.commit(.75, "真的更好")
@@ -288,7 +370,7 @@ class AuditTest(unittest.TestCase):
         with redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
             self.assertEqual(handle(args, self.journal), 0, err.getvalue())
         self.assertIn("逐个复验 1 个提交", out.getvalue())
-        self.assertIn("还改了 tools.py，不在 editable 里", out.getvalue())
+        self.assertIn("还改了 tools.py，代码里没有提到，没有算进来", out.getvalue())
         self.assertRegex(out.getvalue(), r"1\. [0-9a-f]{7,} 真的更好\n   真有用：\+0\.\d+")
 
 

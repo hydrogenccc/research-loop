@@ -11,7 +11,6 @@ from uuid import uuid4
 
 class Stage(StrEnum):
     QUESTION = "question"
-    EVIDENCE = "evidence"
     HYPOTHESES = "hypotheses"
     EXPERIMENT_SPEC = "experiment_spec"
     EXECUTION = "execution"

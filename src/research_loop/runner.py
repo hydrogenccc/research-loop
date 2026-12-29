@@ -50,8 +50,8 @@ def run_once(plan, files, split, seed, isolated=True, answers=None):
         for path in at.values():
             path.mkdir()
         folder = Path(plan["folder"])
-        code, _, err, _ = sandbox.run(_fill(plan["prepare"], input=at["input"], answer=at["answer"], seed=seed,
-                                            split=split), folder, plan["timeout"], isolated=False)
+        code, _, err, _ = sandbox.run(_fill(plan["prepare"], input=at["input"], answer=at["answer"], seed=seed, split=split,
+                                            columns=json.dumps(plan.get("columns"))), folder, plan["timeout"], isolated=False)
         if code != 0:
             raise StudyError(f"准备数据失败：{(err or '超时').strip()[-500:]}")
         sandbox.copy_files(folder, at["code"], plan["readable"])
@@ -60,16 +60,17 @@ def run_once(plan, files, split, seed, isolated=True, answers=None):
             (at["code"] / name).write_text(text, encoding="utf-8")
         code, _, err, seconds = sandbox.run(
             _fill(plan["run"], input=at["input"], output=at["output"], seed=seed), at["code"], plan["timeout"],
-            readable=(at["input"],), writable=(at["output"], at["tmp"]), isolated=isolated, gate=gate)
+            readable=(at["input"],), writable=(at["output"], at["code"], at["tmp"]), isolated=isolated, gate=gate)
         row = {"status": "failed", "value": None, "seconds": seconds}
         if gate:
             if gate.trouble:  # 模型服务出了故障，这次不算数。停下来，修好后接着跑
                 raise OSError(gate.trouble)
-            row["model"] = gate.used
+            row |= {"model": gate.used} | ({"over": gate.over} if gate.over else {})
         if code is None:
             return row | {"error": f"超过 {plan['timeout']:g} 秒"}
+        refused = f"\n问模型时被拒绝：{gate.refused}" if gate and gate.refused else ""
         if code:
-            return row | {"error": f"退出码 {code}：{err.strip()[-800:]}"}
+            return row | {"error": f"退出码 {code}：{err.strip()[-800:]}{refused}"}
         # 打分程序看得到答案，所以输出里不能有指向别处的链接。
         if any(p.is_symlink() or (p.is_file() and p.stat().st_nlink > 1) for p in at["output"].rglob("*")):
             return row | {"error": "输出里有链接，不予打分"}
@@ -85,6 +86,10 @@ def run_once(plan, files, split, seed, isolated=True, answers=None):
             return row | {"error": f"输出无法打分：{(err or out or '没有结果').strip()[-500:]}"}
         if isinstance(result.get("notes"), str):  # 出题人想让提想法的一方看到的话，比如答错的例子
             row["notes"] = result["notes"][:4000]
+        if plan.get("questions"):  # 用题目表时，打分程序还会说有几道题出错、一道没答对时答的是什么
+            row |= {name: result[name] for name in ("errors", "sample") if name in result}
+            if "errors" in row:
+                row["errors"]["first"] += refused
         if plan.get("by_item"):
             row["items"] = _items(result.get("items"), value, plan["metric"])
         return row | {"status": "ok", "value": value}

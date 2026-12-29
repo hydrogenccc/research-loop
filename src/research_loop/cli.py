@@ -13,7 +13,6 @@ from research_loop.check_report import as_dict, as_html, as_text
 from research_loop.journal import DEFAULT, Journal
 from research_loop.study_cli import add_commands, handle
 
-
 COLUMNS = {"method": "方法", "seed": "种子", "dataset": "数据集", "status": "状态"}
 
 

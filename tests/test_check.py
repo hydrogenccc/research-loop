@@ -4,8 +4,16 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from research_loop.check import (HOLDS, REFUTED, UNCLEAR, CheckError, check, interval, judge,
-                                 t_quantile)
+from research_loop.check import (
+    HOLDS,
+    REFUTED,
+    UNCLEAR,
+    CheckError,
+    check,
+    interval,
+    judge,
+    t_quantile,
+)
 
 
 class CheckTest(unittest.TestCase):

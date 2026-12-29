@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from research_loop import study
 from research_loop.campaign import Stage
-from research_loop.commits import diff_text
+from research_loop.commits import apply, diff_text
 from research_loop.gate import price
-from research_loop.lab import KEPT
+from research_loop.lab import KEPT, listed
 from research_loop.plan import code_id
 from research_loop.record import recorder
 from research_loop.runner import saved_answers
 from research_loop.study import WAITING, StudyError, schedule
+from research_loop.trouble import explain
 
 
 def overview(journal, study_id):
@@ -24,7 +25,7 @@ def overview(journal, study_id):
         c = r["content"]
         if c.get("kind") == "idea":
             calls += c["calls"]
-            files = c["files"] if c.get("commit") else best | c["files"]  # 提交里是全部文件，想法里只有改过的
+            files = apply(best, c["files"])
             ideas[c["index"]] = {"index": c["index"], "idea": c["idea"], "commit": c.get("commit"), "repaired": c["attempt"] > 1,
                                  "diff": diff_text(best, files), "files": files, "outcome": "进行中", "proof": None}
         elif c.get("kind") == "verdict":
@@ -39,13 +40,17 @@ def overview(journal, study_id):
             stuck = c["stuck"]
             if c["gone"]:
                 lean = {k: c[k] for k in ("gone", "stuck", "by_model")} | {
-                    "diff": diff_text(start["files"], c["files"]), "code": code_id(c["files"])}
+                    "gone_text": listed(c["gone"]), "diff": diff_text(start["files"], c["files"]), "code": code_id(c["files"])}
         elif c.get("kind") == "proof":
             proofs[c["key"].removeprefix("proof-")] = {k: c.get(k) for k in ("proven", "verdict", "looks", "error")}
-    costs = _costs(plan, runs)
+    costs, slips = _costs(plan, runs), _slips(plan, runs)
     for number, item in enumerate(kept, 1):
         item["proof"] = proofs.get(str(number))
         item["cost"] = costs.get(code_id(item["files"]))
+        item["slips"] = slips.get(code_id(item["files"]))
+    for item in ideas.values():
+        if error := item.get("error") or (item["proof"] or {}).get("error"):
+            item["why"] = explain(plan, error)
     # 末尾没有单独证实的改动可以整段去掉：去掉后就是复验过的上一版，不用重新拼代码。
     last = max((n for n, item in enumerate(kept, 1) if item["proof"] and item["proof"]["proven"]), default=0)
     proven_diff = diff_text(start["files"], kept[last - 1]["files"]) if 0 < last < len(kept) else None
@@ -56,7 +61,7 @@ def overview(journal, study_id):
     end = conclusion_of(records)
     decision = next((r["content"] for r in records if r["stage"] == Stage.DECISION), None)
     return {"study": study_id, "kind": "explore", "plan": plan, "isolated": start["isolated"],
-            "audit": bool(start.get("commits")), "cost": costs.get(code_id(start["files"])),
+            "audit": bool(start.get("commits")), "cost": costs.get(code_id(start["files"])), "slips": slips.get(code_id(start["files"])),
             "started": records[0]["created_at"], "look_at": schedule(plan), "ideas": list(ideas.values()),
             "status": decision["decision"] if decision else end["status"] if end else "没有跑完",
             "conclusion": end, "decision": decision, "diff": diff_text(start["files"], best),
@@ -68,6 +73,16 @@ def overview(journal, study_id):
             "run_seconds": round(sum(r["row"]["seconds"] for r in runs), 1), "model_calls": len(calls),
             "paid": round(saved_answers(journal, study_id).spent, 4) if plan.get("model") else 0,
             "tokens": sum(c["input_tokens"] + c["output_tokens"] for c in calls)}
+
+
+def _slips(plan, runs):
+    """每版代码在没见过的题里有几道出错。出错的算没答对，要让用户知道，不然会以为是答得不好。"""
+    out = {}
+    for r in runs:
+        if r["split"] == "test" and (found := r["row"].get("errors")):
+            one = out.setdefault(r["code"], {"count": 0, "why": explain(plan, found["first"])})
+            one["count"] += found["count"]
+    return out
 
 
 def _costs(plan, runs):

@@ -48,7 +48,7 @@ class DeskTest(unittest.TestCase):
             "command": [sys.executable, "-c", code, "{method}", "{seed}"]}))
         study = run(self.journal, load_plan(self.root / "plan.json"))
         self.assertEqual(self.call("/api/studies")[1],
-                         [{"id": study, "title": "a 更好吗", "status": "等你确认", "verdict": "成立"}])
+                         [{"id": study, "title": "a 更好吗", "at": self.journal.list_campaigns()[0]["created_at"], "status": "等你确认", "verdict": "成立"}])
         path = f"/api/studies/{study}/decide"
         self.assertEqual(self.call(path, {"who": "", "reason": "x", "accept": True})[0], 400)
         self.assertEqual(self.call(path, {"who": "张三", "reason": "x"})[0], 400)
@@ -64,7 +64,7 @@ class DeskTest(unittest.TestCase):
         case.root, case.journal, case.asked = self.root.resolve(), self.journal, []
         study, _ = case.go(test_explore.model(1))
         self.assertEqual(self.call("/api/studies")[1],
-                         [{"id": study, "title": "提高分数", "status": "等你确认", "verdict": "有改进"}])
+                         [{"id": study, "title": "提高分数", "at": self.journal.list_campaigns()[0]["created_at"], "status": "等你确认", "verdict": "有改进"}])
         self.assertIn("+level = 1", self.call(f"/api/studies/{study}")[1]["ideas"][0]["diff"])
         view = self.call(f"/api/studies/{study}/decide", {"who": "张三", "reason": "可以", "accept": True})[1]
         self.assertEqual(view["status"], "采用")

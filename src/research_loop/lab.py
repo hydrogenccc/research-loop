@@ -9,6 +9,8 @@ from research_loop.campaign import Stage
 from research_loop.plan import code_id
 from research_loop.record import recorder
 from research_loop.runner import run_once, saved_answers
+from research_loop.study import StudyError
+from research_loop.trouble import explain
 
 ERROR_RATE = 0.05  # 证实的结论里，出现任何一个假改进的概率上限
 CONFIRM_START = 10_000  # 复验种子从这里开始，不和探索时用过的重复
@@ -79,10 +81,32 @@ class Lab:
             return self.plan
         return self.plan | {"timeout": self.plan["timeout"] * HEADROOM}
 
+    def check_first(self, row, name):
+        """最早那一版的第一次运行。它有问题，后面的比较就没有意义，所以早点说，免得白跑一晚上。"""
+        if row["status"] != "ok":
+            raise StudyError(f"{name}就跑不起来，没法比较。{explain(self.plan, row['error'])}")
+        if row.get("over"):
+            raise StudyError(f"{name}就把每次运行能问的 {self.plan['model']['calls']} 次模型用完了，后面的题没问到。请在计划的 model 里把 calls 写大一些")
+        if "sample" in row:
+            self.tell(f"注意：{name}一道题也没答对。要是答案的写法对不上，后面的结论就没有意义。比如 {row['sample']}")
+        elif "errors" in row:
+            self.tell(f"注意：{name}有 {row['errors']['count']} 道题出错，算没答对。{explain(self.plan, row['errors']['first'])}")
+
     def notes(self, files):
         """这版代码在开发题上的情况，由打分程序写。只有开发题的能给提想法的一方看。"""
         rows = [self.done.get((code_id(files), "dev", seed), {}) for seed in range(self.plan["screen_seeds"])]
         return "\n".join(r["notes"] for r in rows if r.get("notes"))
+
+
+def listed(numbers):
+    """“2、4”或者“2～30”：连着三个以上就只写头尾。"""
+    out = []
+    for n in numbers:
+        if out and out[-1][1] == n - 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return "、".join(str(a) if a == b else f"{a}、{b}" if b == a + 1 else f"{a}～{b}" for a, b in out)
 
 
 def shown(plan, value):

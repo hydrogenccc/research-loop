@@ -10,7 +10,6 @@ from typing import Any
 
 from research_loop.campaign import Artifact, Stage
 
-
 DEFAULT = Path(".research-loop/records.sqlite3")
 
 
@@ -58,14 +57,6 @@ class Journal:
                 "INSERT INTO campaigns (id, title, created_at) VALUES (?, ?, ?)",
                 (campaign_id, title, created_at),
             )
-
-    def get_campaign(self, campaign_id: str) -> dict[str, Any] | None:
-        with closing(self._connect()) as connection, connection:
-            row = connection.execute(
-                "SELECT id, title, created_at FROM campaigns WHERE id = ?",
-                (campaign_id,),
-            ).fetchone()
-        return dict(row) if row else None
 
     def list_campaigns(self) -> list[dict[str, Any]]:
         with self._connect() as connection:
