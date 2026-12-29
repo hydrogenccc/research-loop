@@ -5,7 +5,8 @@ from collections import Counter
 from types import SimpleNamespace
 
 from research_loop.evidence import EARLY, bounds, hopeless, last_look
-from research_loop.explore import BETTER, UNSURE, _watch
+from research_loop.lab import BETTER, UNSURE
+from research_loop.prove import watch
 
 
 class EvidenceTest(unittest.TestCase):
@@ -113,7 +114,7 @@ class WatchTest(unittest.TestCase):
                 rows.append([{"items": right}])
             return None, rows
         lab = SimpleNamespace(plan={"lower_is_better": False}, values=values)
-        return _watch(lab, list(range(len(steps) + 1)), pairs, range(12))
+        return watch(lab, list(range(len(steps) + 1)), pairs, range(12))
 
     def test_stops_when_there_is_no_hope(self):
         found = self.watch([lambda batch: (1, 1)], {"all": (0, 1)})

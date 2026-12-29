@@ -11,11 +11,14 @@ from unittest.mock import patch
 
 from research_loop import sandbox
 from research_loop.check import t_quantile
-from research_loop.explore import (BROKEN, DROPPED, KEPT, NO_ANSWER, REPEATED, TEST_START, _hopeless, any_decide, any_overview,
-                                   explore, load_plan)
+from research_loop.explore import explore
 from research_loop.journal import Journal
+from research_loop.lab import BROKEN, DROPPED, KEPT, NO_ANSWER, REPEATED
+from research_loop.plan import load_plan
+from research_loop.prove_seeds import TEST_START, _hopeless
 from research_loop.study import WAITING, StudyError
 from research_loop.study_cli import handle
+from research_loop.view import any_decide, any_overview
 
 TASK = """
 import json, sys

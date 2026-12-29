@@ -30,7 +30,11 @@ from statistics import mean, stdev
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from research_loop.explore import BETTER, BROKEN, UNSURE, WORSE, _watch, load_plan, read_commits, run_once
+from research_loop.commits import read_commits
+from research_loop.lab import BETTER, BROKEN, UNSURE, WORSE
+from research_loop.plan import load_plan
+from research_loop.prove import watch
+from research_loop.runner import run_once
 
 HERE = Path(__file__).resolve().parent
 THIRD, OUT = HERE.parent / "data" / "eval" / "third", HERE / "outside_runs"
@@ -88,7 +92,7 @@ def judge(run):
     def values(versions, split, batches):
         return None, [[{"items": {i: real[v][i] for i in order[batches[0]::BATCHES]}} if real[v] else {"error": "跑不起来"}] for v in versions]
     pairs = {"all": (0, last)} | ({str(i): (i - 1, i) for i in range(1, last + 1)} if last > 1 else {})
-    found = _watch(SimpleNamespace(plan={"lower_is_better": False}, values=values), range(last + 1), pairs, range(BATCHES))
+    found = watch(SimpleNamespace(plan={"lower_is_better": False}, values=values), range(last + 1), pairs, range(BATCHES))
     return [found[str(i) if last > 1 else "all"] for i in range(1, last + 1)]
 
 

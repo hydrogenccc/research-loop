@@ -17,9 +17,11 @@ from unittest.mock import patch
 
 from explore_sim import MemoryJournal
 
-from research_loop import explore as module
+from research_loop import lab
 from research_loop.evidence import EARLY, bounds, hopeless, last_look
-from research_loop.explore import BETTER, DEFAULTS, KEPT, UNSURE, WORSE, explore
+from research_loop.explore import explore
+from research_loop.lab import BETTER, KEPT, UNSURE, WORSE
+from research_loop.plan import DEFAULTS
 
 HERE = Path(__file__).parent
 IDEAS, REPEATS, START = 12, 200, 0.5
@@ -72,7 +74,7 @@ def proposer(rng, useful):
 
 def one(rep, useful):
     journal = MemoryJournal()
-    with patch.object(module, "run_once", lambda *a: answer(*a, rep=rep)):
+    with patch.object(lab, "run_once", lambda *a: answer(*a, rep=rep)):
         explore(journal, PLAN, EMPTY, propose=proposer(random.Random(f"{useful}{rep}"), useful), isolated=False)
     chain, claimed, proofs, lean, sizes = [EMPTY], 0, {}, None, []
     ideas = {}

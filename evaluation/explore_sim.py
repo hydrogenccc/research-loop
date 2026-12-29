@@ -8,8 +8,11 @@ import random
 from pathlib import Path
 from unittest.mock import patch
 
-from research_loop import explore as module
-from research_loop.explore import DEFAULTS, KEPT, explore, overview
+from research_loop import lab
+from research_loop.explore import explore
+from research_loop.lab import KEPT
+from research_loop.plan import DEFAULTS
+from research_loop.view import overview
 
 HERE = Path(__file__).parent
 IDEAS, REPEATS = 20, 400
@@ -75,7 +78,7 @@ def greedy(plan, propose, start, seeds=1):
 def guarded(plan, propose, start):
     """返回 (单独证实的改动, 交出的代码水平, 探索时最好的水平)。整体没有证实就不交出代码。"""
     journal = MemoryJournal()
-    with patch.object(module, "run_once", train):
+    with patch.object(lab, "run_once", train):
         study = explore(journal, plan, start, propose=propose, isolated=False)
     view, proven, now = overview(journal, study), [], level(start)
     for item in view["ideas"]:

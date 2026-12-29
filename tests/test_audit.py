@@ -9,12 +9,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from research_loop import explore as module
-from research_loop import sandbox
-from research_loop.explore import BETTER, BROKEN, UNSURE, WORSE, code_id, explore, load_plan, overview, read_commits
+from research_loop import lab, sandbox
+from research_loop.commits import left_out, read_commits
+from research_loop.explore import explore
 from research_loop.journal import Journal
+from research_loop.lab import BETTER, BROKEN, UNSURE, WORSE
+from research_loop.plan import code_id, load_plan
 from research_loop.study import StudyError
 from research_loop.study_cli import as_lines, handle
+from research_loop.view import overview
 
 # 每批 40 道题。智能体答对的概率就是它写的 LEVEL；同一道题的运气对每版代码都一样。
 TASK = """
@@ -214,7 +217,7 @@ class AuditTest(unittest.TestCase):
         whole = self.audit()
         plan, _ = load_plan(self.root / "plan.json")
         files, commits = read_commits(plan, "start..main")
-        real, count = module.run_once, 0
+        real, count = lab.run_once, 0
 
         def stop(*args, **kwargs):
             nonlocal count
@@ -222,7 +225,7 @@ class AuditTest(unittest.TestCase):
             if count > 5:
                 raise OSError("断网了")
             return real(*args, **kwargs)
-        with patch.object(module, "run_once", stop), self.assertRaises(OSError):
+        with patch.object(lab, "run_once", stop), self.assertRaises(OSError):
             explore(self.journal, plan, files, commits=commits)
         study = self.journal.list_campaigns()[0]["id"]
         with redirect_stdout(StringIO()) as out:
@@ -269,7 +272,7 @@ class AuditTest(unittest.TestCase):
         files, commits = read_commits(plan, "main..agent")
         self.assertIn("LEVEL = 0.4", files["agent.py"])
         self.assertEqual([c["title"] for c in commits], ["真的更好"])
-        self.assertEqual(module.left_out(plan, "main..agent"), [])
+        self.assertEqual(left_out(plan, "main..agent"), [])
 
     def test_nothing_shows_up_in_git_status(self):
         self.commit(.75, "真的更好")

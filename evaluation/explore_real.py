@@ -18,7 +18,12 @@ from urllib.request import urlretrieve
 from explore_sim import MemoryJournal
 
 from research_loop.check import interval
-from research_loop.explore import KEPT, Lab, code_id, deepseek_propose, explore, load_plan, overview, run_once
+from research_loop.explore import explore
+from research_loop.lab import KEPT, Lab
+from research_loop.plan import code_id, load_plan
+from research_loop.propose import deepseek_propose
+from research_loop.runner import run_once
+from research_loop.view import overview
 
 HERE = Path(__file__).parent
 RUNS = HERE / "explore_runs"

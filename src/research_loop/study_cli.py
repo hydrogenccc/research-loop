@@ -6,11 +6,13 @@ import os
 import sys
 from pathlib import Path
 
-from research_loop import explore as exploring
-from research_loop.explore import any_decide, any_overview, list_studies
+from research_loop import plan as planning
+from research_loop.commits import left_out, may_have_seen, read_commits
+from research_loop.explore import explore
 from research_loop.gate import key_for, money
 from research_loop.study import StudyError, deepseek_write, load_plan, run, schedule
 from research_loop.table import about
+from research_loop.view import any_decide, any_overview, list_studies
 
 COMMANDS = ("run", "explore", "audit", "resume", "studies", "report", "diff", "decide")
 
@@ -148,7 +150,7 @@ def handle(args, journal):
             args.study = _full_id(journal, args.study)
         past = any_overview(journal, args.study) if args.command == "resume" else {}
         if args.command in ("explore", "audit") or past.get("kind") == "explore":
-            plan, files = (past["plan"], None) if past else exploring.load_plan(args.plan)
+            plan, files = (past["plan"], None) if past else planning.load_plan(args.plan)
             agent, checking = plan.get("agent"), args.command == "audit" or past.get("audit")
             asks = not checking or getattr(args, "untangle", False)
             if asks and not agent and not Path(os.environ.get("RESEARCH_MODEL_ENV", "")).is_file():
@@ -164,22 +166,22 @@ def handle(args, journal):
                 tell("注意：计划里没有写 budget，问模型的花费没有上限。")
             who = f"你指定的智能体（{' '.join(agent)[:60]}…）" if agent else "DeepSeek"
             if args.command == "audit":
-                files, commits = exploring.read_commits(plan, args.span)
-                if others := exploring.left_out(plan, args.span):
+                files, commits = read_commits(plan, args.span)
+                if others := left_out(plan, args.span):
                     more = f" 等 {len(others)} 个文件" if len(others) > 5 else ""
                     tell(f"注意：这些提交还改了 {'、'.join(others[:5])}{more}，不在 editable 里，不算进来，一律用现在的版本。")
-                if exploring.may_have_seen(plan, args.span):
+                if may_have_seen(plan, args.span):
                     tell(f"注意：{plan['questions']} 也在仓库里，写这些提交的 AI 可能见过答案。最好换一张它没见过的表。")
                 tell(f"逐个复验 {len(commits)} 个提交。只取其中的 {'、'.join(plan['editable'])}。你的仓库不会被改动。"
                      + (f"遇到拆不开的提交，会把代码发给{who}。" if args.untangle else ""))
-                study = exploring.explore(journal, plan, files, isolated=not args.no_isolation, tell=tell, commits=commits,
+                study = explore(journal, plan, files, isolated=not args.no_isolation, tell=tell, commits=commits,
                                           untangle=args.untangle)
             elif args.command == "explore":
                 tell(f"会把 {'、'.join(files)} 的代码和运行报错发给{who}，"
                      f"最多试 {plan['ideas']} 个想法。你的文件不会被改动。")
-                study = exploring.explore(journal, plan, files, isolated=not args.no_isolation, tell=tell)
+                study = explore(journal, plan, files, isolated=not args.no_isolation, tell=tell)
             else:
-                study = exploring.explore(journal, study_id=args.study, tell=tell, budget=args.budget)
+                study = explore(journal, study_id=args.study, tell=tell, budget=args.budget)
             print("\n" + "\n".join(as_lines(any_overview(journal, study))))
             print(f"\n研究编号 {study}")
         elif args.command in ("run", "resume"):

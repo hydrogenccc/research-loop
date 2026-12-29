@@ -20,11 +20,16 @@ from pathlib import Path
 from statistics import mean, pstdev
 
 from research_loop.campaign import Artifact, Stage
+from research_loop.commits import read_commits
 from research_loop.evidence import EARLY, bounds
-from research_loop.explore import (BETTER, BROKEN, ERROR_RATE, KEPT, UNSURE, WORSE, Lab, _search, code_id, deepseek_propose, diff_text,
-                                   explore, load_plan, overview, read_commits)
+from research_loop.explore import explore
 from research_loop.gate import price
 from research_loop.journal import Journal
+from research_loop.lab import BETTER, BROKEN, ERROR_RATE, KEPT, UNSURE, WORSE, Lab
+from research_loop.plan import code_id, load_plan
+from research_loop.propose import deepseek_propose
+from research_loop.search import search
+from research_loop.view import overview
 
 HERE = Path(__file__).resolve().parent
 WORK, RUNS, TASK_FILES = HERE.parent / "data" / "eval" / "agent_loops", HERE / "agent_runs", HERE / "agent_tasks"
@@ -139,7 +144,7 @@ def run(task, rep, tell=print):
     git("commit", "-m", "原来的程序")
     git("switch", "-c", "agent")
     lab = new_lab(journal, capped(plan, task, folder), files, "search", tell)  # 每个想法答同样的开发题，涨了就留
-    chain = _search(lab, files, deepseek_propose)
+    chain = search(lab, files, deepseek_propose)
     ideas = overview(journal, "search")["ideas"]
     kept = [i for i in ideas if i["outcome"] == KEPT]
     for item, version in zip(kept, chain[1:], strict=True):

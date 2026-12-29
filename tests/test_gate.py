@@ -10,10 +10,14 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from research_loop import gate, sandbox
-from research_loop.explore import COSTLY, KEPT, explore, load_plan, overview, run_once
+from research_loop.explore import explore
 from research_loop.gate import Answers, Gate
 from research_loop.journal import Journal
+from research_loop.lab import COSTLY, KEPT
+from research_loop.plan import load_plan
+from research_loop.runner import run_once
 from research_loop.study import StudyError
+from research_loop.view import overview
 
 TASK = """
 import json, sys

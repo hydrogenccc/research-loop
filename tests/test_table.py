@@ -15,10 +15,14 @@ from unittest.mock import patch
 from test_gate import Upstream
 
 from research_loop import sandbox, table
-from research_loop.explore import BETTER, UNSURE, explore, load_plan, overview, run_once
+from research_loop.explore import explore
 from research_loop.journal import Journal
+from research_loop.lab import BETTER, UNSURE
+from research_loop.plan import load_plan
+from research_loop.runner import run_once
 from research_loop.study import StudyError
 from research_loop.study_cli import handle
+from research_loop.view import overview
 
 # 每道题的标准答案能从题目推出来；智能体有 LEVEL 的把握答对，同一道题的运气对每版代码都一样。
 AGENT = """import random
@@ -144,7 +148,7 @@ class TableTest(unittest.TestCase):
         for more, count in (({}, 1), ({"budget": 1, "prices": {"input": 1, "cached": 1, "output": 1}}, 0)):
             self.plan(model={"name": "small", "key": "FAKE_KEY"} | more)
             with (self.subTest(more), patch.dict(os.environ, {"FAKE_KEY": "k", "RESEARCH_MODEL_ENV": str(self.root / ".env")}),
-                  patch("research_loop.explore.explore", side_effect=StudyError("到这里就够了")),
+                  patch("research_loop.study_cli.explore", side_effect=StudyError("到这里就够了")),
                   redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err):
                 self.assertEqual(handle(args, self.journal), 2)
                 self.assertIn("到这里就够了", err.getvalue())

@@ -15,8 +15,8 @@ from tempfile import TemporaryDirectory
 from research_loop.check import ALIASES, CheckError, _flatten, _number, _pick, _rows, check
 from research_loop.check_report import as_html
 from research_loop.journal import DEFAULT, Journal
-from research_loop.explore import any_decide, any_overview, list_studies
 from research_loop.study import StudyError
+from research_loop.view import any_decide, any_overview, list_studies
 
 MAX_BODY = 20_000_000
 
