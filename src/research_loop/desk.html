@@ -179,7 +179,7 @@ function exploration(v) {
     v.lean && h("details", {"data-key": "lean"}, h("summary", {}, `精简版：去掉第 ${v.lean.gone_text} 个，只留真有用的 `, v.lean.proof && h("span", {class: "small " + tone(v.lean.proof.verdict)}, `比原来的${{真有用: "好", 变差了: "差"}[v.lean.proof.verdict] || "看不出差别"}`)),
       v.lean.proof && h("div", {}, chart([{...last(v.lean.proof), name: "比原来的"}, {...last(v.lean.versus), name: "比全部留下"}].filter(x => x.diff != null)),
         h("p", {class: "small muted"}, `换了 ${last(v.lean.proof).items} 道新题检验，这两个结论另算，同时成立的把握也是 95%。`, v.lean.cost && v.ideas.at(-1).cost && (n => n ? `每题费用是全部留下时的 ${num(n)} 倍。` : "每题费用和全部留下时差不多。")(times(v.lean.cost, v.ideas.at(-1).cost)))),
-      h("p", {class: "small muted"}, "先回到改动前的版本，再取出精简版："), h("pre", {}, `research-loop diff --proven ${v.study} > 精简.patch\ngit apply 精简.patch`), diffView(v.lean.diff)),
+      h("p", {class: "small muted"}, v.audit ? "取出精简版，放到新分支 lean 上：" : "取出精简版："), h("pre", {}, (v.audit ? `git switch -c lean ${v.ideas[0].commit}~1\n` : "") + `research-loop diff --proven ${v.study} | git apply`), diffView(v.lean.diff)),
     h("h2", {}, v.audit ? `${v.ideas.length} 个提交` : `试过的 ${v.ideas.length} 个想法`),
     v.ideas.map(i => h("details", {"data-key": i.index}, h("summary", {}, `${i.index + 1}. `, i.commit && h("code", {}, i.commit), ` ${i.idea} `, !v.audit && h("span", {class: "small " + (i.outcome === "先留下" ? "ok" : "muted")}, i.outcome), " ",
       h("span", {class: "small"}, proof(i))),

@@ -40,7 +40,7 @@ def overview(journal, study_id):
             stuck = c["stuck"]
             if c["gone"]:
                 lean = {k: c[k] for k in ("gone", "stuck", "by_model")} | {
-                    "gone_text": listed(c["gone"]), "diff": diff_text(start["files"], c["files"]), "code": code_id(c["files"])}
+                    "gone_text": listed(kept[i - 1]["index"] + 1 for i in c["gone"]), "diff": diff_text(start["files"], c["files"]), "code": code_id(c["files"])}
         elif c.get("kind") == "proof":
             proofs[c["key"].removeprefix("proof-")] = {k: c.get(k) for k in ("proven", "verdict", "looks", "error")}
     costs, slips = _costs(plan, runs), _slips(plan, runs)

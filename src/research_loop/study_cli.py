@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from shlex import quote
 
 from research_loop import plan as planning
 from research_loop.commits import describe, read_commits
@@ -55,7 +56,7 @@ def explore_lines(view):
              f"{view['runs']} 次运行，{view['failed']} 次失败，用时 {view['run_seconds']} 秒"
              + (f"；调用{'智能体' if plan.get('agent') else '模型'} {view['model_calls']} 次" if view["model_calls"] else "")
              + (f"，{view['tokens']} 个 token" if view["tokens"] else "")
-             + (f"；它答题花了 {money(view['paid'])}" if view["paid"] else "")]
+             + (f"；按计划里的单价，答题花了 {money(view['paid'])}" if view["paid"] else "")]
     before = view["cost"]
     for item in view["ideas"]:
         gap = item.get("screen")
@@ -69,8 +70,13 @@ def explore_lines(view):
         lines += ["", end["text"]]
         if view["audit"] and view["stuck"] and not view["model_calls"]:
             lines.append("重新运行时加 --untangle，可以让模型来拆，会把代码发给它。")
-        if end.get("held") and not view["audit"]:
-            lines.append(f"取出改动：cd {plan['folder']}，再用 research-loop diff {view['study']} 的输出执行 git apply")
+        folder = os.path.relpath(plan["folder"])
+        git = "git" if folder == "." else f"git -C {quote(folder)}"
+        if end.get("held") and view["audit"] and view["lean"]:
+            lines += ["", "取出精简版，放到新分支 lean 上：", f"  {git} switch -c lean {view['ideas'][0]['commit']}~1",
+                      f"  research-loop diff --proven {view['study']} | {git} apply"]
+        elif end.get("held") and not view["audit"]:
+            lines += ["", "取出改动：", f"  research-loop diff {view['study']} | {git} apply"]
             if view["lean"]:
                 lines.append("只要精简版，就给 diff 加 --proven")
             elif view["unproven_tail"]:
@@ -168,7 +174,7 @@ def handle(args, journal):
                     tell(line)
             if not past and plan["model"] and "budget" not in plan["model"]:
                 tell("注意：计划里没有写 budget，问模型的花费没有上限。")
-            who = f"你指定的智能体（{' '.join(agent)[:60]}…）" if agent else "DeepSeek"
+            who = f"你指定的智能体（{' '.join(agent)[:60]}…）" if agent else " DeepSeek"
             if args.command == "audit":
                 files, commits = read_commits(plan, args.span)
                 for line in describe(plan, args.span, files, commits):
@@ -211,7 +217,7 @@ def handle(args, journal):
             if not (view["conclusion"] or {}).get("held"):
                 print("注意：这些改动没有通过全部检验，不建议采用", file=sys.stderr)
             if args.proven and view["lean"]:
-                print(f"这是精简版，已去掉第 {view['lean']['gone_text']} 个改动。在 git apply 之前先回到改动前的版本", file=sys.stderr)
+                print(f"这是精简版，已去掉第 {view['lean']['gone_text']} 个{'提交' if view['audit'] else '改动'}。在 git apply 之前先回到改动前的版本", file=sys.stderr)
             elif args.proven and view["proven_diff"]:
                 print(f"已去掉末尾 {view['unproven_tail']} 个没有单独证实的改动。这个版本没有单独上过测试集", file=sys.stderr)
             print(args.proven and view["proven_diff"] or view["diff"], end="")

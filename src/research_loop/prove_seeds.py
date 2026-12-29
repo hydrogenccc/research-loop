@@ -7,7 +7,7 @@ from statistics import mean
 
 from research_loop.campaign import Stage
 from research_loop.check import interval, t_quantile
-from research_loop.lab import CONFIRM_START, ERROR_RATE, shown
+from research_loop.lab import CONFIRM_START, ERROR_RATE, named, shown
 from research_loop.study import WAITING, schedule
 
 TEST_START = 90_000_000  # 封存的测试集用的种子
@@ -35,7 +35,7 @@ def confirm(lab, chain):
         else:
             for i in range(1, len(chain)):
                 step = test(f"proof-{i}", chain[i], chain[i - 1], len(chain) - 1)
-                lab.tell(f"第 {i} 个{lab.unit}：" + ("单独得到证实" if step["proven"] else "没有单独证实"))
+                lab.tell(f"第 {lab.which([i])} 个{lab.unit}：" + ("单独得到证实" if step["proven"] else "没有单独证实"))
     return whole
 
 
@@ -91,7 +91,7 @@ def finish(lab, chain, proof):
     diff, low, high = interval(new, old, True)
     held, same = low > 0, len({round(a - b, 12) for a, b in zip(new, old)}) == 1
     return {"kind": "conclusion", "status": WAITING, "held": held,
-            "text": head + f"封存的测试集上，{plan['metric']} 从 {shown(plan, mean(old)):.4g} 变为 "
+            "text": head + f"封存的测试集上，{named(plan['metric'])}从 {shown(plan, mean(old)):.4g} 变为 "
             f"{shown(plan, mean(new)):.4g}，优势 {diff:+.4g}，95% 区间 {low:+.4g} 至 {high:+.4g}。"
             + ("在没见过的数据上仍然成立。" if held else "在没见过的数据上不能确认有改进，建议不要采用。")
             + ("注意：每次的差距都一样，说明代码不受种子和训练数据影响；上面的区间没有反映换一批考题会怎样。" if same else "")

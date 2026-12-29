@@ -8,7 +8,7 @@ from research_loop.campaign import Stage
 from research_loop.commits import diff_text, undo
 from research_loop.evidence import bounds, hopeless
 from research_loop.gate import money, price
-from research_loop.lab import BETTER, BROKEN, ERROR_RATE, KEPT, UNSURE, WORSE, listed
+from research_loop.lab import BETTER, BROKEN, ERROR_RATE, KEPT, UNSURE, WORSE, named
 from research_loop.propose import check_proposal
 from research_loop.study import WAITING, StudyError
 
@@ -25,7 +25,7 @@ def prove(lab, chain):
             found["1"] = found["all"]
         for name, one in found.items():
             lab.once(Stage.ANALYSIS, f"proof-{name}", lambda: one)
-            lab.tell(("整体" if name == "all" else f"第 {name} 个{lab.unit}") + f"：{one['verdict']}")
+            lab.tell(("整体" if name == "all" else f"第 {lab.which([int(name)])} 个{lab.unit}") + f"：{one['verdict']}")
     return lab.kept["proof-all"]
 
 
@@ -114,7 +114,7 @@ def lean(lab, chain, propose):
                        range(first, first + plan["lean_seeds"]), full=("lean", "lean-all"))
         for name, one in found.items():
             lab.once(Stage.ANALYSIS, f"proof-{name}", lambda: one)
-    lab.tell(f"精简版去掉了第 {listed(made['gone'])} 个{lab.unit}，和原来的比：{lab.kept['proof-lean']['verdict']}")
+    lab.tell(f"精简版去掉了第 {lab.which(made['gone'])} 个{lab.unit}，和原来的比：{lab.kept['proof-lean']['verdict']}")
 
 
 def _untangle(lab, chain, files, drop, keep, propose):
@@ -170,7 +170,7 @@ def report(lab, chain):
     look = whole["looks"][-1]
     new, old = _averages(lab, (chain[-1], chain[0]), range(len(whole["looks"])))
     said = {BETTER: "整体确实更好", WORSE: "整体反而变差了", UNSURE: "整体看不出差别", BROKEN: "之后运行失败，整体不能确认"}[whole["verdict"]]
-    text = (f"{head}在 {look['items']} 道没见过的题上，{plan['metric']} 从 {old:.4g} 变为 {new:.4g}，"
+    text = (f"{head}在 {look['items']} 道没见过的题上，{named(plan['metric'])}从 {old:.4g} 变为 {new:.4g}，"
             f"优势 {look['diff']:+.4g}，区间 {look['low']:+.4g} 至 {look['high']:+.4g}，{said}。" + (each if verdicts else "")
             + "这些结论同时成立的把握是 95%。")
     if new == old == 0:
@@ -178,15 +178,15 @@ def report(lab, chain):
     if checked and checked["looks"]:
         versus = lab.kept["proof-lean-all"]
         a, b = checked["looks"][-1], versus["looks"][-1]
-        text += (f"\n精简版去掉了第 {listed(lean['gone'])} 个{unit}。换 {b['items']} 道新题再验：比原来 {a['diff']:+.4g}"
+        text += (f"\n精简版去掉了第 {lab.which(lean['gone'])} 个{unit}。换 {b['items']} 道新题再验：比原来 {a['diff']:+.4g}"
                  f"（{a['low']:+.4g} 至 {a['high']:+.4g}），比全部留下 {b['diff']:+.4g}（{b['low']:+.4g} 至 {b['high']:+.4g}），"
                  "这两个结论另算，同时成立的把握也是 95%。")
         if lean["by_model"]:
-            text += f"第 {listed(lean['by_model'])} 个和别的改动缠在一起，是让模型拆开的。"
+            text += f"第 {lab.which(lean['by_model'])} 个和别的改动缠在一起，是让模型拆开的。"
         if versus["verdict"] == WORSE:
             text += "精简版明显不如全部留下，说明去掉的里面有真有用的，建议全部留下。"
     if lean and lean["stuck"]:
-        text += f"第 {listed(lean['stuck'])} 个{unit}和别的改动缠在一起，没法自动去掉。"
+        text += f"第 {lab.which(lean['stuck'])} 个{unit}和别的改动缠在一起，没法自动去掉。"
     if not commits and not held:
         text += "不建议采用。"
     if lab.opened:

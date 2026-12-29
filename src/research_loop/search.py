@@ -33,7 +33,7 @@ def search(lab, original, propose):
                         **({"错误": verdict["error"][-200:]} if verdict["error"] else {})})
         if verdict["outcome"] == KEPT:
             chain.append(used)
-        lab.tell(f"{index + 1}. {idea['idea'][:60]}：{verdict['outcome']}")
+        lab.tell(f"{index + 1}. {idea['idea'][:60]}{'…' * (len(idea['idea']) > 60)}：{verdict['outcome']}")
     return chain
 
 

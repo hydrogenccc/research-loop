@@ -62,7 +62,7 @@ def answer(question, ask):
 ```bash
 research-loop audit plan.json main..agent    # 已经有一串 AI 写的提交：逐个复验
 research-loop explore plan.json              # 还没有：让 AI 自己找改进，再复验
-research-loop diff --proven <编号>           # 取出只含真有用改动的补丁
+research-loop diff --proven <编号>           # 取出只含真有用改动的补丁，跑完会打印现成的命令
 ```
 
 - **题怎么分**：一小部分留给 AI 找改进，其余封存，只用来复验。开始前会告诉你，这些题大约能认出多大的提升。

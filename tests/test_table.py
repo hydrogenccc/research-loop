@@ -17,7 +17,7 @@ from test_gate import Upstream
 from research_loop import sandbox, table
 from research_loop.explore import explore
 from research_loop.journal import Journal
-from research_loop.lab import BETTER, UNSURE
+from research_loop.lab import BETTER, DROPPED, KEPT, UNSURE
 from research_loop.plan import load_plan
 from research_loop.runner import run_once
 from research_loop.study import StudyError
@@ -71,7 +71,7 @@ class TableTest(unittest.TestCase):
             ("真的更好", AGENT.format(level=.75)), ("没有差别", AGENT.format(level=.75) + "\n")))]
         view = overview(self.journal, explore(self.journal, plan, files, commits=commits))
         self.assertEqual([i["proof"]["verdict"] for i in view["ideas"]], [BETTER, UNSURE])
-        self.assertIn("正确率 从 0.", view["conclusion"]["text"])
+        self.assertIn("正确率从 0.", view["conclusion"]["text"])
 
     @unittest.skipUnless(sandbox.available(), "这台电脑没有可用的隔离环境")
     def test_code_cannot_see_the_answers(self):
@@ -80,6 +80,21 @@ class TableTest(unittest.TestCase):
         self.assertEqual(run_once(plan, files, "test", 0, isolated=False)["value"], 1)  # 不隔离时真的偷得到
 
     @unittest.skipUnless(sandbox.available(), "这台电脑没有可用的隔离环境")
+    def test_changes_are_numbered_like_the_list_of_ideas(self):
+        plan, files = self.plan(ideas=3)
+        codes = iter([AGENT.format(level=.3), AGENT.format(level=.73), AGENT.format(level=.74)])  # 更差、真有用、只好一点点
+        told = []
+        study = explore(self.journal, plan, files, isolated=False, tell=told.append,
+                        propose=lambda *_: {"idea": "试试看" * 30, "files": {"agent.py": next(codes)}})
+        view = overview(self.journal, study)
+        self.assertEqual([(i["index"], i["outcome"], (i["proof"] or {}).get("verdict")) for i in view["ideas"]],
+                         [(0, DROPPED, None), (1, KEPT, BETTER), (2, KEPT, UNSURE)])
+        self.assertEqual((view["lean"]["gone"], view["lean"]["gone_text"]), ([2], "3"))  # 第 2 个留下的，是第 3 个想法
+        self.assertIn("精简版去掉了第 3 个改动。", view["conclusion"]["text"])
+        self.assertLessEqual({"第 2 个改动：真有用", "第 3 个改动：看不出"}, set(told))
+        self.assertIn(f"1. {'试试看' * 20}…：没有更好", told)
+        self.assertIn(f"research-loop diff {study} | git -C ", "\n".join(as_lines(view)))
+
     def test_a_table_outside_the_folder_is_hidden_from_the_coding_agent(self):
         self.table(name="../secret.csv")
         plan, _ = self.plan(questions="../secret.csv")

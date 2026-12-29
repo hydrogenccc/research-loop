@@ -92,6 +92,11 @@ class Lab:
         elif "errors" in row:
             self.tell(f"注意：{name}有 {row['errors']['count']} 道题出错，算没答对。{explain(self.plan, row['errors']['first'])}")
 
+    def which(self, steps):
+        """第几个，给人看的。steps 按留下的顺序数；人看到的列表按想法的先后编号，没留下的也占一个号，所以要换算。"""
+        numbers = [v["index"] + 1 for v in self.kept.values() if v.get("kind") == "verdict" and v["outcome"] == KEPT]
+        return listed(numbers[i - 1] for i in steps)
+
     def notes(self, files):
         """这版代码在开发题上的情况，由打分程序写。只有开发题的能给提想法的一方看。"""
         rows = [self.done.get((code_id(files), "dev", seed), {}) for seed in range(self.plan["screen_seeds"])]
@@ -107,6 +112,11 @@ def listed(numbers):
         else:
             out.append([n, n])
     return "、".join(str(a) if a == b else f"{a}、{b}" if b == a + 1 else f"{a}～{b}" for a, b in out)
+
+
+def named(metric):
+    """英文的指标名后面接中文时空一格。"""
+    return metric + " " * metric[-1].isascii()
 
 
 def shown(plan, value):
