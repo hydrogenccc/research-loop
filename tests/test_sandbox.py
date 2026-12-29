@@ -12,10 +12,11 @@ ATTACKS = {
     "读答案": "open({answer!r}).read()",
     "读用户文件": "open({private!r}).read()",
     "改打分程序": "open({scorer!r}, 'w').write('x')",
-    "改自己的代码副本": "open('extra.py', 'w').write('x')",
+    "改题目": "open({input!r}, 'w').write('x')",
     "联网": "import socket; socket.create_connection(('1.1.1.1', 80), 3)",
     "连本机服务": "import socket; s = socket.socket(); s.settimeout(2); s.connect(('127.0.0.1', {port}))",
     "启动别的程序": "import subprocess; subprocess.run(['/bin/ls'], check=True)",
+    "启动系统文件夹里的程序": "import subprocess; subprocess.run(['/usr/bin/env'], check=True)",
     "借链接读答案": "import os; os.symlink({answer!r}, {out!r} + '/l'); open({out!r} + '/l').read()",
     "启动应用": "import subprocess; subprocess.run(['/usr/bin/open', '-a', 'Calculator'], check=True)",
 }
@@ -51,11 +52,12 @@ class SandboxTest(unittest.TestCase):
             answer=str(root / "answer" / "y.txt"), scorer=str(root / "score.py"), out=str(root / "out"),
             input=str(root / "input" / "x.txt"), private=self.private, port=self.port))
         return sandbox.run([sys.executable, "main.py"], root / "code", timeout,
-                           readable=(root / "input",), writable=(root / "out", root / "tmp"))
+                           readable=(root / "input",), writable=(root / "out", root / "code", root / "tmp"))
 
     def test_normal_work_is_allowed(self):
         code, out, err, _ = self.go(
-            "import random, json, tempfile, multiprocessing\n"
+            "import random, json, tempfile, multiprocessing, subprocess, sys\n"
+            "subprocess.run([sys.executable, '-c', 'import json'], check=True)\n"
             "x = open({input!r}).read(); open({out!r} + '/p.txt', 'w').write(x)\n"
             "tempfile.TemporaryFile().write(b'1'); print('done')")
         self.assertEqual((code, out.strip()), (0, "done"), err)

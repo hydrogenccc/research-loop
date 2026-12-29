@@ -26,6 +26,29 @@ jobs:
         with:
           plan: examples/audit_demo/plan.json
           range: HEAD..origin/audit-demo
+          requirements: pyproject.toml
       - run: grep "2 个真有用，3 个看不出" "${{ steps.audit.outputs.report }}"
       # 评测结果变了却没有更新文件时失败
       - run: git diff --exit-code evaluation
+  # 说支持的都要测到：最旧和最新的 Python，还有 macOS
+  others:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.11"}
+          - {os: ubuntu-latest, python: "3.14"}
+          - {os: macos-latest, python: "3.12"}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: uv sync --locked --extra mcp
+      - run: uv run --locked python -c "from research_loop import sandbox; assert sandbox.available()"
+      - run: uv run --locked --extra mcp python -m unittest discover -s tests

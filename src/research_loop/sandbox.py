@@ -1,7 +1,7 @@
 """在受限环境里运行智能体写的代码。
 
-不能联网（计划里写了模型时，只开一个问模型的小窗口，见 gate.py），不能读用户的文件（只放行 Python 环境、代码副本和输入），只能写输出和临时文件夹，
-也不能启动 Python 以外的程序。macOS 用自带的 sandbox-exec，Linux 用 bubblewrap（要先装好 bwrap）。
+不能联网（计划里写了模型时，只开一个问模型的小窗口，见 gate.py），不能读用户的文件（只放行 Python 环境、代码副本和输入），只能写输出、代码副本和临时文件夹，
+也用不了电脑上的其他程序。macOS 用自带的 sandbox-exec，Linux 用 bubblewrap（要先装好 bwrap）。
 """
 
 from __future__ import annotations
@@ -37,12 +37,24 @@ def bwrap(cwd, readable, writable):
     out = [shutil.which("bwrap"), "--unshare-all", "--die-with-parent", "--proc", "/proc", "--dev", "/dev"]
     for path in ("/usr/lib", "/usr/lib64", "/lib", "/lib64", "/etc/ld.so.cache"):  # 系统动态库，不含 /usr/bin
         out += ["--ro-bind-try", path, path]
-    python = {p for x in (sys.prefix, sys.base_prefix) for p in (x, str(Path(x).resolve()))}
-    for path in (*sorted(python), *map(str, (cwd, *readable))):
+    python, hidden = {p for x in (sys.prefix, sys.base_prefix) for p in (x, str(Path(x).resolve()))}, []
+    for path in sorted(python):
+        out += ["--ro-bind", path, path]
+        for tools in ("bin", "sbin", "local/bin", "local/sbin"):  # 用系统自带的 Python 时，这里是整个 /usr，还有很多别的程序
+            if Path(path, tools).is_dir():
+                hidden.append(f"{path}/{tools}")
+                out += ["--tmpfs", hidden[-1]]
+    program = Path(sys.executable)  # 藏起来以后，只放回 Python 自己，连同一路经过的链接
+    while program.is_symlink():
+        out += ["--symlink", os.readlink(program), str(program)]
+        program = Path(os.path.normpath(program.parent / os.readlink(program)))
+    for path in map(str, (program, cwd, *readable)):
         out += ["--ro-bind", path, path]
     for path in map(str, writable):
         out += ["--bind", path, path]
-    return [*out, "--remount-ro", "/", "--chdir", str(cwd)]
+    for path in (*hidden, "/"):
+        out += ["--remount-ro", path]
+    return [*out, "--chdir", str(cwd)]
 
 
 def _quote(path):

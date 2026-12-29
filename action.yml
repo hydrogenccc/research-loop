@@ -7,6 +7,9 @@ inputs:
   range:
     description: 要复验的提交，写成 起点..终点
     required: true
+  requirements:
+    description: 你的代码用到的第三方库，写依赖文件，比如 requirements.txt 或 pyproject.toml。没用到就不写
+    default: ""
 outputs:
   report:
     description: 复验结果的文本文件
@@ -23,9 +26,12 @@ runs:
       env:
         PLAN: ${{ inputs.plan }}
         RANGE: ${{ inputs.range }}
+        REQUIREMENTS: ${{ inputs.requirements }}
       run: |
-        report="$RUNNER_TEMP/audit.txt" code=0
-        uv run --locked --project "$GITHUB_ACTION_PATH" research-loop audit "$PLAN" "$RANGE" 2>&1 | tee "$report" || code=$?
+        place="$RUNNER_TEMP/research-loop" report="$RUNNER_TEMP/audit.txt" code=0
+        uv venv --clear "$place"
+        uv pip install --python "$place" "$GITHUB_ACTION_PATH" ${REQUIREMENTS:+-r "$REQUIREMENTS"}
+        "$place/bin/research-loop" audit "$PLAN" "$RANGE" 2>&1 | tee "$report" || code=$?
         { echo '```'; cat "$report"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
         echo "report=$report" >> "$GITHUB_OUTPUT"
         exit $code
