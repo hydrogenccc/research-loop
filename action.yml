@@ -14,6 +14,9 @@ outputs:
   report:
     description: 复验结果的文本文件
     value: ${{ steps.audit.outputs.report }}
+  patch:
+    description: 精简版的补丁文件。没有精简版时，这个文件不存在
+    value: ${{ steps.audit.outputs.patch }}
 runs:
   using: composite
   steps:
@@ -28,10 +31,19 @@ runs:
         RANGE: ${{ inputs.range }}
         REQUIREMENTS: ${{ inputs.requirements }}
       run: |
-        place="$RUNNER_TEMP/research-loop" report="$RUNNER_TEMP/audit.txt" code=0
+        place="$RUNNER_TEMP/research-loop" report="$RUNNER_TEMP/audit.txt" patch="$RUNNER_TEMP/lean.patch" code=0
+        rm -f "$patch"
         uv venv --clear "$place"
         uv pip install --python "$place" "$GITHUB_ACTION_PATH" ${REQUIREMENTS:+-r "$REQUIREMENTS"}
-        "$place/bin/research-loop" audit "$PLAN" "$RANGE" 2>&1 | tee "$report" || code=$?
-        { echo '```'; cat "$report"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-        echo "report=$report" >> "$GITHUB_OUTPUT"
+        "$place/bin/research-loop" audit "$PLAN" "$RANGE" --patch "$patch" 2>&1 | tee "$report" || code=$?
+        # 记录留在这台机器上，看摘要的人拿不到，所以把补丁也写进去。代码里常有 ```，围栏换成 ~
+        {
+          echo '~~~~~~'; sed "s|$RUNNER_TEMP/||g" "$report"; echo '~~~~~~'
+          if [ -s "$patch" ]; then
+            printf '\n<details><summary>lean.patch，存成文件后照上面的命令用</summary>\n\n~~~~~~diff\n'
+            cat "$patch"
+            printf '~~~~~~\n\n</details>\n'
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
+        printf 'report=%s\npatch=%s\n' "$report" "$patch" >> "$GITHUB_OUTPUT"
         exit $code

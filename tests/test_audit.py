@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -9,15 +10,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from research_loop import lab, sandbox
+from research_loop import lab, sandbox, view
 from research_loop.commits import apply, describe, read_commits
 from research_loop.explore import explore
-from research_loop.journal import Journal
+from research_loop.journal import DEFAULT, Journal
 from research_loop.lab import BETTER, BROKEN, UNSURE, WORSE
 from research_loop.plan import code_id, load_plan
 from research_loop.study import StudyError
 from research_loop.study_cli import as_lines, handle
-from research_loop.view import overview
+from research_loop.view import command, overview
 
 # 每批 40 道题。智能体答对的概率就是它写的 LEVEL；同一道题的运气对每版代码都一样。
 TASK = """
@@ -152,6 +153,42 @@ class AuditTest(unittest.TestCase):
         tested = {r["seed"] for r in self.runs() if r["code"] not in self.versions()}
         self.assertTrue(tested and min(tested) >= 8)
         self.assertIn("精简版去掉了第 1、3 个提交", view["conclusion"]["text"])
+
+    def test_printed_commands_work_when_copied(self):
+        self.parts("起点")
+        self.git("branch", "-f", "start")
+        self.parts("有用", a=1)
+        self.parts("没用", a=1, b=1)
+        plan, saved = self.root / "plan.json", self.root.parent / "lean.patch"
+        args = Namespace(command="audit", plan=plan, span="start..main", no_isolation=False, untangle=False, patch=None)
+        with redirect_stdout(StringIO()) as out:
+            self.assertEqual(handle(args, self.journal), 0)
+        lines = out.getvalue().split("取出精简版，放到新分支 lean 上：\n")[1].split("\n\n")[0]
+        self.assertEqual(len(lines.splitlines()), 3)
+        subprocess.run(["bash", "-ec", lines], check=True, capture_output=True)
+        self.assertEqual(self.git("branch", "--show-current"), "lean\n")
+        self.assertEqual((self.root / "agent.py").read_text("utf-8"), PARTS.format(a=1, b=0, c=0))
+        # 写明 --patch 时，补丁已经在文件里了，只剩两行 Git 命令。
+        self.git("checkout", "-qf", "main")
+        self.git("branch", "-D", "lean")
+        args.patch = saved
+        with redirect_stdout(StringIO()) as out:
+            self.assertEqual(handle(args, self.journal), 0)
+        lines = out.getvalue().split("取出精简版，放到新分支 lean 上：\n")[1].split("\n\n")[0]
+        self.assertNotIn("research-loop", lines)
+        subprocess.run(["bash", "-ec", lines], check=True, capture_output=True)
+        self.assertEqual((self.root / "agent.py").read_text("utf-8"), PARTS.format(a=1, b=0, c=0))
+
+    def test_commands_are_written_the_way_the_user_started_it(self):
+        journal = Namespace(path=DEFAULT)
+        with patch.dict(os.environ, {"UV_RUN_RECURSION_DEPTH": "1"}):
+            self.assertEqual(command(journal), "uv run research-loop")
+            self.assertEqual(command(Namespace(path=Path("别处/a b.sqlite3"))), "uv run research-loop --db '别处/a b.sqlite3'")
+            del os.environ["UV_RUN_RECURSION_DEPTH"]
+            with patch.object(view, "which", return_value="/usr/local/bin/research-loop"):
+                self.assertEqual(command(journal), "research-loop")
+            with patch.object(view, "which", return_value=None), patch.object(Path, "exists", return_value=True):
+                self.assertTrue(command(journal).endswith("/research-loop"))
 
     def test_commits_may_add_and_delete_files_in_a_folder(self):
         plan = json.loads((self.root / "plan.json").read_text(encoding="utf-8"))

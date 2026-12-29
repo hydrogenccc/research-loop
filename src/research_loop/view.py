@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import os
+import sys
+from pathlib import Path
+from shlex import quote
+from shutil import which
+
 from research_loop import study
 from research_loop.campaign import Stage
 from research_loop.commits import apply, diff_text
 from research_loop.gate import price
+from research_loop.journal import DEFAULT
 from research_loop.lab import KEPT, listed
 from research_loop.plan import code_id
 from research_loop.record import recorder
@@ -60,7 +67,7 @@ def overview(journal, study_id):
         del item["files"]
     end = conclusion_of(records)
     decision = next((r["content"] for r in records if r["stage"] == Stage.DECISION), None)
-    return {"study": study_id, "kind": "explore", "plan": plan, "isolated": start["isolated"],
+    view = {"study": study_id, "kind": "explore", "plan": plan, "isolated": start["isolated"],
             "audit": bool(start.get("commits")), "cost": costs.get(code_id(start["files"])), "slips": slips.get(code_id(start["files"])),
             "started": records[0]["created_at"], "look_at": schedule(plan), "ideas": list(ideas.values()),
             "status": decision["decision"] if decision else end["status"] if end else "没有跑完",
@@ -73,6 +80,7 @@ def overview(journal, study_id):
             "run_seconds": round(sum(r["row"]["seconds"] for r in runs), 1), "model_calls": len(calls),
             "paid": round(saved_answers(journal, study_id).spent, 4) if plan.get("model") else 0,
             "tokens": sum(c["input_tokens"] + c["output_tokens"] for c in calls)}
+    return view | {"take": take(journal, view)}
 
 
 def _slips(plan, runs):
@@ -138,7 +146,33 @@ def _is_explore(journal, study_id):
 
 
 def any_overview(journal, study_id):
-    return (overview if _is_explore(journal, study_id) else study.overview)(journal, study_id)
+    view = (overview if _is_explore(journal, study_id) else study.overview)(journal, study_id)
+    return view | {"again": f"{command(journal)} resume {study_id}"}
+
+
+def command(journal):
+    """在终端里照抄就能用的 research-loop。用 uv run 启动的、没激活环境的、记录换了地方的，写法都不一样。"""
+    script = Path(sys.executable).with_name("research-loop")
+    if "UV_RUN_RECURSION_DEPTH" in os.environ:
+        name = "uv run research-loop"
+    else:
+        name = "research-loop" if which("research-loop") or not script.exists() else quote(os.path.relpath(script))
+    return name if journal.path == DEFAULT else f"{name} --db {quote(str(journal.path))}"
+
+
+def take(journal, view, saved=None):
+    """取出全部改动、取出精简版各要敲哪几行。精简版已经另存成文件时，用 saved 写明在哪。"""
+    if not (view["conclusion"] or {}).get("held"):
+        return {"all": [], "lean": []}
+    diff, folder = f"{command(journal)} diff", os.path.relpath(view["plan"]["folder"])
+    git = "git" if folder == "." else f"git -C {quote(folder)}"
+    if not view["audit"]:
+        return {"all": [f"{diff} {view['study']} | {git} apply"],
+                "lean": [f"{diff} --proven {view['study']} | {git} apply"] if view["proven_diff"] else []}
+    # 先存补丁再切分支：这个工具自己也可能装在要切换的仓库里，一切就变回旧版了。用 && 连着，前一步没成就停下。
+    patch = quote(str(saved or journal.path.with_name("lean.patch")))
+    save = [] if saved else [f"{diff} --proven {view['study']} > {patch} &&"]
+    return {"all": [], "lean": [*save, f"{git} switch -c lean {view['ideas'][0]['commit']}~1 &&", f"{git} apply < {patch}"] if view["lean"] else []}
 
 
 def any_decide(journal, study_id, who, accept, reason):

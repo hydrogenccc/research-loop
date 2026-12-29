@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from shlex import quote
 
 from research_loop import plan as planning
 from research_loop.commits import describe, read_commits
@@ -13,7 +12,7 @@ from research_loop.explore import explore
 from research_loop.gate import key_for, money
 from research_loop.study import StudyError, deepseek_write, load_plan, run, schedule
 from research_loop.table import about
-from research_loop.view import any_decide, any_overview, list_studies
+from research_loop.view import any_decide, any_overview, command, list_studies, take
 
 COMMANDS = ("run", "explore", "audit", "resume", "studies", "report", "diff", "decide")
 
@@ -28,6 +27,7 @@ def add_commands(commands):
     checkup.add_argument("span", metavar="起点..终点", help="例如 main..HEAD。起点是改动之前的那个提交")
     checkup.add_argument("--untangle", action="store_true",
                          help="没用的提交和别的缠在一起、程序拆不开时，让模型来拆。会把代码发给 DeepSeek 或计划里写的 agent")
+    checkup.add_argument("--patch", type=Path, metavar="文件", help="有精简版时，把它写成补丁文件")
     for parser in (search, checkup):
         parser.add_argument("--no-isolation", action="store_true",
                             help="不隔离，直接运行模型写的代码。它能读写你的文件，只在一次性的机器上使用")
@@ -70,13 +70,10 @@ def explore_lines(view):
         lines += ["", end["text"]]
         if view["audit"] and view["stuck"] and not view["model_calls"]:
             lines.append("重新运行时加 --untangle，可以让模型来拆，会把代码发给它。")
-        folder = os.path.relpath(plan["folder"])
-        git = "git" if folder == "." else f"git -C {quote(folder)}"
-        if end.get("held") and view["audit"] and view["lean"]:
-            lines += ["", "取出精简版，放到新分支 lean 上：", f"  {git} switch -c lean {view['ideas'][0]['commit']}~1",
-                      f"  research-loop diff --proven {view['study']} | {git} apply"]
-        elif end.get("held") and not view["audit"]:
-            lines += ["", "取出改动：", f"  research-loop diff {view['study']} | {git} apply"]
+        if view["audit"] and view["take"]["lean"]:
+            lines += ["", "取出精简版，放到新分支 lean 上：", *("  " + line for line in view["take"]["lean"])]
+        elif view["take"]["all"]:
+            lines += ["", "取出改动：", *("  " + line for line in view["take"]["all"])]
             if view["lean"]:
                 lines.append("只要精简版，就给 diff 加 --proven")
             elif view["unproven_tail"]:
@@ -189,7 +186,11 @@ def handle(args, journal):
                 study = explore(journal, plan, files, isolated=not args.no_isolation, tell=tell)
             else:
                 study = explore(journal, study_id=args.study, tell=tell, budget=args.budget)
-            print("\n" + "\n".join(as_lines(any_overview(journal, study))))
+            view = any_overview(journal, study)
+            if getattr(args, "patch", None) and view["take"]["lean"]:
+                args.patch.write_text(view["lean"]["diff"], encoding="utf-8")
+                view["take"] = take(journal, view, args.patch)
+            print("\n" + "\n".join(as_lines(view)))
             print(f"\n研究编号 {study}")
         elif args.command in ("run", "resume"):
             writer = None
@@ -235,9 +236,9 @@ def handle(args, journal):
         print(f"无法继续：{error}", file=sys.stderr)
         return 2
     except OSError as error:  # 断网、模型服务出错等，已有的记录都在
-        print(f"中断了：{error}。用 research-loop studies 查编号，再用 resume 接着跑", file=sys.stderr)
+        print(f"中断了：{error}。用 {command(journal)} studies 查编号，再用 resume 接着跑", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
-        print("\n已中断。用 research-loop studies 查编号，再用 resume 接着跑", file=sys.stderr)
+        print(f"\n已中断。用 {command(journal)} studies 查编号，再用 resume 接着跑", file=sys.stderr)
         return 130
     return 0

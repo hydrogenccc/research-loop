@@ -93,7 +93,7 @@ class TableTest(unittest.TestCase):
         self.assertIn("精简版去掉了第 3 个改动。", view["conclusion"]["text"])
         self.assertLessEqual({"第 2 个改动：真有用", "第 3 个改动：看不出"}, set(told))
         self.assertIn(f"1. {'试试看' * 20}…：没有更好", told)
-        self.assertIn(f"research-loop diff {study} | git -C ", "\n".join(as_lines(view)))
+        self.assertIn(f" diff {study} | git -C ", "\n".join(as_lines(view)))
 
     def test_a_table_outside_the_folder_is_hidden_from_the_coding_agent(self):
         self.table(name="../secret.csv")

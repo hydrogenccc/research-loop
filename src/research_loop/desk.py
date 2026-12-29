@@ -24,7 +24,7 @@ from research_loop.check import (
 from research_loop.check_report import as_html
 from research_loop.journal import DEFAULT, Journal
 from research_loop.study import StudyError
-from research_loop.view import any_decide, any_overview, list_studies
+from research_loop.view import any_decide, any_overview, command, list_studies
 
 MAX_BODY = 20_000_000
 
@@ -105,7 +105,9 @@ def decide_study(journal, study_id, body):
 
 
 def handler(journal, port, token):
-    page = Path(__file__).with_name("desk.html").read_text(encoding="utf-8").replace("__TOKEN__", token)
+    here = json.dumps({"file": str(journal.path.absolute()), "command": command(journal)}, ensure_ascii=False)
+    page = Path(__file__).with_name("desk.html").read_text(encoding="utf-8").replace("__TOKEN__", token).replace(
+        "__HERE__", here.replace("<", "\\u003c"))
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     class Handler(BaseHTTPRequestHandler):

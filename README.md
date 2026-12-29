@@ -32,7 +32,9 @@ uv run --locked research-loop-desk     # 在页面里看每个提交的区间和
 
 ## 怎么用
 
-准备三样东西。一张带标准答案的题目表 `questions.csv`，至少 100 道题，也可以是 JSONL：
+先装进你自己的 Python 环境：`uv pip install git+https://github.com/hydrogenccc/research-loop`。
+
+再准备三样东西。一张带标准答案的题目表 `questions.csv`，至少 100 道题，也可以是 JSONL：
 
 ```csv
 question,answer
@@ -77,11 +79,9 @@ research-loop diff --proven <编号>           # 取出只含真有用改动的�
 - [`agent_demo`](examples/agent_demo)：用一张题目表，改进会问大模型的客服意图识别智能体。
 - [`explore_demo`](examples/explore_demo)：改进一段训练代码，也可以换成开源编码智能体 Aider 来改。
 
-装进你自己的 Python 环境：`uv pip install git+https://github.com/hydrogenccc/research-loop`。
-
 ### 让每个 PR 自动复验
 
-AI 直接提 PR 时，在仓库里加一个 `.github/workflows/audit.yml`，结果会写进这次运行的摘要：
+AI 直接提 PR 时，在仓库里加一个 `.github/workflows/audit.yml`，结果和精简版的补丁会写进这次运行的摘要：
 
 ```yaml
 on: pull_request
