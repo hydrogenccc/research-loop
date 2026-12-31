@@ -11,7 +11,7 @@ inputs:
     description: 你的代码用到的第三方库，写依赖文件，比如 requirements.txt 或 pyproject.toml。没用到就不写
     default: ""
   comment:
-    description: 写 true，就把结果评论在 PR 下面，再跑会更新同一条。工作流要给 pull-requests: write 权限
+    description: "写 true，就把结果评论在 PR 下面，再跑会更新同一条。工作流要给 pull-requests: write 权限"
     default: ""
 outputs:
   report:
