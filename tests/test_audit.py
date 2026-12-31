@@ -193,8 +193,8 @@ class AuditTest(unittest.TestCase):
         text = summary.read_text("utf-8")
         self.assertTrue(text.startswith("### 2 个提交：1 个真有用，1 个看不出\n"))
         row = next(line for line in text.splitlines() if line.startswith("| 1 |"))
-        self.assertIn("有用 \\| &lt;b&gt;@\u200boctocat&lt;/b&gt; \\`x | +", row)  # 不多出一列，不变成网页代码，也 @ 不到人
-        self.assertTrue(row.endswith("| **真有用** |"))
+        self.assertIn("有用 \\| &lt;b&gt;@\u200boctocat&lt;/b&gt; \\`x | **真有用**<br>+", row)  # 不多出一列，不变成网页代码，也 @ 不到人
+        self.assertEqual(row.replace("\\|", "").count("|"), 4)
         self.assertIn(patch.read_text("utf-8").rstrip(), text)
         self.assertNotIn(str(patch), text)
 

@@ -12,9 +12,10 @@ def as_markdown(view, found, lines):
     """found 是每个提交的复验结果，还没有复验的是 None；lines 是完整的文字报告。"""
     said = [one.split("：", 1) if one else ("还没有复验", "") for one in found]
     words = [word for word, _ in said]
-    rows = ["| | 提交 | 换新题重考的差距（可信范围） | 判断 |", "|---|---|---|---|"]
+    rows = ["| | 提交 | 换新题重考的结果 |", "|---|---|---|"]
     for item, (word, rest) in zip(view["ideas"], said, strict=True):
-        rows.append(f"| {item['index'] + 1} | `{item['commit']}` {_plain(item['idea'])} | {_plain(rest)} | {'**真有用**' if word == '真有用' else word} |")
+        told = [f"**{word}**" if word == "真有用" else word, *filter(None, _plain(rest).replace("），", "）<br>", 1).split("<br>"))]
+        rows.append(f"| {item['index'] + 1} | `{item['commit']}` {_plain(item['idea'])} | {'<br>'.join(told)} |")
     parts = [f"### {len(said)} 个提交：" + "，".join(f"{words.count(word)} 个{word}" for word in dict.fromkeys(words)),
              _plain(view["plan"]["goal"]), "\n".join(rows)]
     if view["conclusion"]:
