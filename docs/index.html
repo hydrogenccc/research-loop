@@ -21,6 +21,7 @@ a{color:var(--link)}.ok{color:var(--ok)}.bad{color:var(--bad)}.wait{color:var(--
 .tabs button[aria-selected=true]{color:var(--ink);font-weight:600;border-color:var(--ink)}
 :focus-visible{outline:2px solid var(--link);outline-offset:2px}
 svg{display:block;width:100%;overflow:visible;margin:10px 0 4px}svg text{font-size:13px;fill:var(--ink)}
+.try button{font:inherit;padding:8px 16px;margin:0 8px 8px 0;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);cursor:pointer}
 .key{display:flex;gap:4px 18px;flex-wrap:wrap}.key i{display:inline-block;width:18px;margin-right:6px;vertical-align:4px;border-top:2px solid var(--ink)}
 .key i.dev{border-top-style:dashed;border-color:var(--wait)}
 details{border-top:1px solid var(--line)}summary{list-style:none;cursor:pointer;padding:10px 0;display:grid;grid-template-columns:22px minmax(0,1fr) 230px 62px;gap:2px 14px;align-items:center}
@@ -55,6 +56,11 @@ summary .strip{grid-column:2/-1;grid-row:2}.more{padding-left:26px}}
 <p>你有一个客服机器人，从 3003 篇帮助文章里替客户找答案。怎么知道它好不好？像考试一样，拿一批有标准答案的问题考它：100 道题大约能找对 80 道，正确率就是 80%。</p>
 <p>你让 AI 连夜改进它。AI 试了 12 个办法，留下 4 处改动，每一处都说自己让正确率变高了。可是 AI 一直用同样的 100 道题考自己。反复考，碰巧多对一两道，也会被当成进步。</p>
 <p>Research Loop 换一批 AI 没见过的新题，把每一处改动单独重考。最后给你一份说明，写着每处改动有没有用；再给你一份只留真有用改动的代码。</p>
+
+<h2>光靠运气能“改进”几处？自己试试</h2>
+<p>假设有一个 AI 一点用也没有：它试的 12 个办法，没有一个真的让程序变好，真实水平一直是 80%。它也用同样的 100 道题考自己，分数高了就留下。</p>
+<div class="card"><div id="luck" aria-live="polite"></div><div class="try" id="try"></div></div>
+<p class="small muted" style="margin-top:10px">这是在你手机或电脑上现算的模拟：每个办法让四成的题重新碰一次运气，答对的机会始终是 80%。</p>
 
 <h2>看真实的记录</h2>
 <p>下面每个标签是一组实验：让 DeepSeek 改一个程序，试 12 个办法，它自己测着涨了就留下。第一个就是上面说的客服机器人。</p>
@@ -194,6 +200,49 @@ function show(at) {
     lean && h("p", {class: "small", style: "margin:12px 0 0"}, `去掉第 ${lean.gone.join("、")} 处以后，AI 多写的代码${g.lines === lean.lines ? `还是 ${g.lines} 行` : `从 ${g.lines} 行变成 ${lean.lines} 行`}`,
       g.cost && `，每千题费用从 ${g.cost[1].toFixed(2)} 元变成 ${lean.cost.toFixed(2)} 元`, `，正确率差 ${gap(lean.versus[0])} 个百分点（可信范围 ${gap(lean.versus[1])} 至 ${gap(lean.versus[2])}）。`)));
 }
+
+// 一个没用的 AI：每个办法只是让四成的题重新碰运气，分数高了就留下
+const LEVEL = .8, MOVED = .4, hit = () => Math.random() < LEVEL, right = marks => marks.filter(Boolean).length;
+function night() {
+  let now = Array.from({length: 100}, hit), best = right(now);
+  const start = best, tries = [];
+  for (let i = 0; i < 12; i++) {
+    const next = now.map(mark => Math.random() < MOVED ? hit() : mark), score = right(next), kept = score > best;
+    if (kept) { now = next; best = score; }
+    tries.push({score, kept, best});
+  }
+  return {start, best, tries, kept: tries.filter(t => t.kept).length};
+}
+function retest() { let gained = 0; for (let i = 0; i < 1200; i++) if (Math.random() < MOVED) gained += hit() - hit(); return gained / 1200; }
+function nightChart({start, tries}) {
+  const w = Math.max(280, $("luck").clientWidth), H = 200, x = i => 14 + i * (w - 28) / 12, all = [start, ...tries.map(t => t.score)];
+  const lo = Math.min(76, ...all) - 1, hi = Math.max(84, ...all) + 1, y = v => 20 + (hi - v) / (hi - lo) * (H - 50);
+  return s("svg", {viewBox: `0 0 ${w} ${H}`, height: H, role: "img", "aria-label": "12 次考试的分数"},
+    s("line", {x1: 14, x2: w - 14, y1: y(80), y2: y(80), stroke: "var(--wait)", "stroke-dasharray": "5 4"}),
+    s("polyline", {points: [start, ...tries.map(t => t.best)].map((v, i) => `${x(i)},${y(v)}`).join(" "), fill: "none", stroke: "var(--bad)", "stroke-width": 2, opacity: .45}),
+    all.map((v, i) => s("circle", {cx: x(i), cy: y(v), r: i && !tries[i - 1].kept ? 4 : 6, fill: !i ? "var(--ink)" : tries[i - 1].kept ? "var(--bad)" : "var(--wait)"})),
+    all.map((v, i) => (!i || tries[i - 1].kept) && s("text", {x: x(i), y: y(v) - 11, "text-anchor": i ? i === 12 ? "end" : "middle" : "start", style: "font-weight:600"}, String(v))),
+    s("text", {x: 14, y: H - 4, style: "fill:var(--muted)"}, "原来"), s("text", {x: w - 14, y: H - 4, "text-anchor": "end", style: "fill:var(--muted)"}, "第 12 个办法"));
+}
+function play(name) {
+  const buttons = [h("button", {onclick: () => play("once")}, name ? "再来一晚" : "让 AI 试 12 个办法"), h("button", {onclick: () => play("many")}, "连试 1000 晚")];
+  if (name === "once") {
+    const one = night(), told = h("p", {});
+    const again = h("button", {onclick: () => {
+      const gaps = Array.from({length: one.kept}, retest), fooled = gaps.filter(v => v > .027).length;
+      told.replaceChildren(h("b", {}, "换 1200 道新题重考："), `差距是 ${gaps.map(gap).join("、")} 个百分点，`, fooled ? `其中 ${fooled} 处被误判成真有用。这种事也会发生，工具保证它的概率不超过 5%。` : "看不出用处。运气没了，“改进”也就没了。");
+      again.remove();
+    }}, `换新题，重考这 ${one.kept} 处`);
+    $("luck").replaceChildren(h("p", {class: "key small muted"}, h("span", {class: "bad"}, "● 高了，留下"), h("span", {}, "● 没高，不要"), h("span", {}, h("i", {class: "dev"}), "真实水平 80")), nightChart(one),
+      h("p", {}, one.kept ? [`AI 留下 `, h("b", {}, `${one.kept} 处“改进”`), `，说正确率从 ${one.start}% 涨到 ${one.best}%。其实一处也没用。`] : "这一晚它一处也没留下。再来一晚试试。"), told);
+    if (one.kept) buttons.unshift(again);
+  } else if (name === "many") {
+    const all = Array.from({length: 1000}, night), average = f => all.reduce((sum, one) => sum + f(one), 0) / 1000;
+    $("luck").replaceChildren(h("p", {}, "1000 个晚上里，", h("b", {}, `${Math.round(100 * average(one => one.kept > 0))}% 的晚上`), `至少留下一处“改进”。平均每晚留下 ${average(one => one.kept).toFixed(1)} 处，自己说涨了 `, h("b", {}, `${average(one => one.best - one.start).toFixed(1)} 个百分点`), "。真实的进步是 0。"));
+  } else $("luck").replaceChildren(h("p", {class: "muted"}, "点一下，看它一晚上能留下几处“改进”。"));
+  $("try").replaceChildren(...buttons);
+}
+play();
 
 const steps = groups.flatMap(g => g.steps), average = (v, f) => { const some = steps.filter(x => x.verdict === v); return some.reduce((a, x) => a + f(x), 0) / some.length; };
 $("sums").append(...["真有用", "看不出", "变差了"].filter(v => steps.some(x => x.verdict === v)).map(v => h("div", {},
