@@ -8,7 +8,7 @@
 2. 改动从哪来：`commits.py` 从 Git 取每一版代码（`audit`）；`search.py` 让 AI 提想法、涨了先留下（`explore`），`propose.py` 负责问它。`source.py` 找出代码还引用了哪些文件。
 3. `prove.py` 逐个复验，去掉没证实的，先试精简版坏没坏，再换新题验它。`evidence.py` 按题算证据；训练代码按种子算，在 `prove_seeds.py`。
 4. `lab.py` 记账：同一版代码在同一批题上只跑一次。`runner.py` 跑一次，`sandbox.py` 把代码关起来，`gate.py` 是里面问模型的唯一通道，对话和向量都走它，`inside/sitecustomize.py` 让代码里写死的服务商地址也改走它，`trouble.py` 把报错换成人看得懂的话。
-5. `view.py` 从记录算出给人看的结果。`study_cli.py` 是命令行，`desk.py` 和 `desk.html` 是工作台，`journal.py` 和 `record.py` 维护只追加的记录。
+5. `view.py` 从记录算出给人看的结果，`summary.py` 把它写成 PR 里的表格。`study_cli.py` 是命令行，`desk.py` 和 `desk.html` 是工作台，`journal.py` 和 `record.py` 维护只追加的记录。
 
 两个小工具和主线分开：`study.py` 把“A 比 B 好”跑成站得住的结论，`check.py` 检查现成的结果表，`check_report.py` 和 `mcp_server.py` 是它的报告和只读工具。
 

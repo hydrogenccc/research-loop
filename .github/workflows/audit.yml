@@ -1,0 +1,21 @@
+# 改到示例智能体的 PR，自动逐个复验提交，结果评论在下面
+name: audit
+on:
+  pull_request:
+    paths: [examples/audit_demo/agent.py]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.base_ref }}  # 出题和打分用主分支上的，PR 里改了也不算数
+          fetch-depth: 0
+      - uses: ./
+        with:
+          plan: examples/audit_demo/plan.json
+          range: HEAD..${{ github.event.pull_request.head.sha }}
+          comment: true

@@ -10,6 +10,9 @@ inputs:
   requirements:
     description: 你的代码用到的第三方库，写依赖文件，比如 requirements.txt 或 pyproject.toml。没用到就不写
     default: ""
+  comment:
+    description: 写 true，就把结果评论在 PR 下面，再跑会更新同一条。工作流要给 pull-requests: write 权限
+    default: ""
 outputs:
   report:
     description: 复验结果的文本文件
@@ -31,22 +34,29 @@ runs:
         RANGE: ${{ inputs.range }}
         REQUIREMENTS: ${{ inputs.requirements }}
       run: |
-        place="$RUNNER_TEMP/research-loop" report="$RUNNER_TEMP/audit.txt" patch="$RUNNER_TEMP/lean.patch" code=0
-        rm -f "$patch"
+        place="$RUNNER_TEMP/research-loop" report="$RUNNER_TEMP/audit.txt" patch="$RUNNER_TEMP/lean.patch" table="$RUNNER_TEMP/audit.md" code=0
+        rm -f "$patch" "$table"
         # 从 fork 提的 PR，提交不在本仓库的分支上，要单独取来
         head="${RANGE##*..}"
         [ -z "$head" ] || git cat-file -e "$head^{commit}" 2>/dev/null || git fetch -q origin "$head"
         uv venv --clear "$place"
         uv pip install --python "$place" "$GITHUB_ACTION_PATH" ${REQUIREMENTS:+-r "$REQUIREMENTS"}
-        "$place/bin/research-loop" audit "$PLAN" "$RANGE" --patch "$patch" 2>&1 | tee "$report" || code=$?
-        # 记录留在这台机器上，看摘要的人拿不到，所以把补丁也写进去。代码里常有 ```，围栏换成 ~
-        {
-          echo '~~~~~~'; sed "s|$RUNNER_TEMP/||g" "$report"; echo '~~~~~~'
-          if [ -s "$patch" ]; then
-            printf '\n<details><summary>lean.patch，存成文件后照上面的命令用</summary>\n\n~~~~~~diff\n'
-            cat "$patch"
-            printf '~~~~~~\n\n</details>\n'
-          fi
-        } >> "$GITHUB_STEP_SUMMARY"
+        "$place/bin/research-loop" audit "$PLAN" "$RANGE" --patch "$patch" --summary "$table" 2>&1 | tee "$report" || code=$?
+        # 没跑完就没有表格，把报错写出来
+        [ -s "$table" ] || { printf '没有跑完：\n\n~~~~~~\n'; cat "$report"; printf '~~~~~~\n'; } > "$table"
+        cat "$table" >> "$GITHUB_STEP_SUMMARY"
         printf 'report=%s\npatch=%s\n' "$report" "$patch" >> "$GITHUB_OUTPUT"
         exit $code
+    - if: ${{ !cancelled() && inputs.comment == 'true' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR: ${{ github.event.pull_request.number }}
+        MARK: "<!-- research-loop ${{ inputs.plan }} -->"
+      run: |
+        # 同一份计划只留一条评论，再跑就更新它
+        body="$RUNNER_TEMP/comment.md" place="repos/$GITHUB_REPOSITORY/issues"
+        { echo "$MARK"; cat "$RUNNER_TEMP/audit.md"; } > "$body"
+        old=$(gh api --paginate "$place/$PR/comments" | jq -r --arg mark "$MARK" '.[] | select(.user.type == "Bot" and (.body | startswith($mark))) | .id' | tail -1) &&
+          if [ -n "$old" ]; then gh api -X PATCH "$place/comments/$old" -F body=@"$body"; else gh api "$place/$PR/comments" -F body=@"$body"; fi > /dev/null ||
+          echo "::warning::结果没能评论在 PR 下面，见这次运行的摘要。工作流要有 pull-requests: write 权限；从 fork 提的 PR，GitHub 不给这个权限。"

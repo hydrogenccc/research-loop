@@ -11,6 +11,7 @@ from research_loop.commits import describe, read_commits
 from research_loop.explore import explore
 from research_loop.gate import key_for, money, services
 from research_loop.study import StudyError, deepseek_write, load_plan, run, schedule
+from research_loop.summary import as_markdown
 from research_loop.table import about
 from research_loop.view import any_decide, any_overview, command, list_studies, take
 
@@ -28,6 +29,7 @@ def add_commands(commands):
     checkup.add_argument("--untangle", action="store_true",
                          help="没用的提交和别的缠在一起、程序拆不开时，让模型来拆。会把代码发给 DeepSeek 或计划里写的 agent")
     checkup.add_argument("--patch", type=Path, metavar="文件", help="有精简版时，把它写成补丁文件")
+    checkup.add_argument("--summary", type=Path, metavar="文件", help="把结果写成 Markdown 表格，适合贴到 PR 里")
     for parser in (search, checkup):
         parser.add_argument("--no-isolation", action="store_true",
                             help="不隔离，直接运行模型写的代码。它能读写你的文件，只在一次性的机器上使用")
@@ -57,12 +59,9 @@ def explore_lines(view):
              + (f"；调用{'智能体' if plan.get('agent') else '模型'} {view['model_calls']} 次" if view["model_calls"] else "")
              + (f"，{view['tokens']} 个 token" if view["tokens"] else "")
              + (f"；按计划里的单价，答题花了 {money(view['paid'])}" if view["paid"] else "")]
-    before = view["cost"]
-    for item in view["ideas"]:
+    for item, found in zip(view["ideas"], _all_found(view), strict=True):
         gap = item.get("screen")
         change = "" if gap is None else "，初看没有变化" if gap == 0 else f"，初看{'改善' if gap > 0 else '变差'} {abs(gap):.4g}"
-        found = _found(item, before) if item["proof"] else None
-        before = item.get("cost") or before
         name = f"{item['commit']} " if item["commit"] else ""
         lines.append(f"{item['index'] + 1}. {name}{item['idea']}\n   "
                      + (found or "还没有复验" if view["audit"] else f"{item['outcome']}{change}{'，' + found if found else ''}"))
@@ -82,6 +81,15 @@ def explore_lines(view):
         d = view["decision"]
         lines += ["", f"{d['who']}决定{d['decision']}：{d['reason']}"]
     return lines
+
+
+def _all_found(view):
+    """每个改动的复验结果，还没有复验的是 None。"""
+    before, found = view["cost"], []
+    for item in view["ideas"]:
+        found.append(_found(item, before) if item["proof"] else None)
+        before = item.get("cost") or before
+    return found
 
 
 def _found(item, before):
@@ -190,7 +198,11 @@ def handle(args, journal):
             if getattr(args, "patch", None) and view["take"]["lean"]:
                 args.patch.write_text(view["lean"]["diff"], encoding="utf-8")
                 view["take"] = take(journal, view, args.patch)
-            print("\n" + "\n".join(as_lines(view)))
+            lines = as_lines(view)
+            if getattr(args, "summary", None):  # 看摘要的人拿不到这台机器上的路径，只留补丁的文件名
+                there = [line.replace(str(args.patch), args.patch.name) if args.patch else line for line in lines]
+                args.summary.write_text(as_markdown(view, _all_found(view), there), encoding="utf-8")
+            print("\n" + "\n".join(lines))
             print(f"\n研究编号 {study}")
         elif args.command in ("run", "resume"):
             writer = None

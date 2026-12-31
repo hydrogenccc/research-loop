@@ -114,7 +114,7 @@ uv run --locked research-loop-desk      # 在页面里看每处改动</pre>
 <pre>research-loop audit plan.json main..agent   # 检查 AI 已经改好的代码
 research-loop explore plan.json             # 或者让 AI 自己找改进，再检查
 research-loop diff --proven &lt;编号&gt;          # 取出只含真有用改动的补丁</pre>
-<p>也可以接到 GitHub 上，<a href="https://github.com/hydrogenccc/research-loop#让每个-pr-自动复验">AI 每次提交改动都自动检查</a>。</p>
+<p>也可以接到 GitHub 上，<a href="https://github.com/hydrogenccc/research-loop#让每个-pr-自动复验">AI 每次提交改动都自动检查</a>，结果直接评论在下面，<a href="https://github.com/hydrogenccc/research-loop/pull/1">看一个真实的例子</a>。</p>
 
 <h2>改训练代码也能用</h2>
 <p>训练一次会同时影响所有题，所以改成换随机种子重跑。前三轮实验里，判成“单独证实”的 40 处改动全部是真改进：</p>

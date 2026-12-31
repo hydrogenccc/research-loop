@@ -18,6 +18,7 @@ from research_loop.lab import BETTER, BROKEN, UNSURE, WORSE
 from research_loop.plan import code_id, load_plan
 from research_loop.study import StudyError
 from research_loop.study_cli import as_lines, handle
+from research_loop.summary import as_markdown
 from research_loop.view import command, overview
 
 # 每批 40 道题。智能体答对的概率就是它写的 LEVEL；同一道题的运气对每版代码都一样。
@@ -178,6 +179,33 @@ class AuditTest(unittest.TestCase):
         self.assertNotIn("research-loop", lines)
         subprocess.run(["bash", "-ec", lines], check=True, capture_output=True)
         self.assertEqual((self.root / "agent.py").read_text("utf-8"), PARTS.format(a=1, b=0, c=0))
+
+    def test_summary_is_a_table_that_a_title_cannot_break(self):
+        self.parts("起点")
+        self.git("branch", "-f", "start")
+        self.parts("有用 | <b>@octocat</b> `x", a=1)
+        self.parts("没用", a=1, b=1)
+        patch, summary = self.root.parent / "lean.patch", self.root.parent / "audit.md"
+        args = Namespace(command="audit", plan=self.root / "plan.json", span="start..main", no_isolation=False, untangle=False,
+                         patch=patch, summary=summary)
+        with redirect_stdout(StringIO()):
+            self.assertEqual(handle(args, self.journal), 0)
+        text = summary.read_text("utf-8")
+        self.assertTrue(text.startswith("### 2 个提交：1 个真有用，1 个看不出\n"))
+        row = next(line for line in text.splitlines() if line.startswith("| 1 |"))
+        self.assertIn("有用 \\| &lt;b&gt;@\u200boctocat&lt;/b&gt; \\`x | +", row)  # 不多出一列，不变成网页代码，也 @ 不到人
+        self.assertTrue(row.endswith("| **真有用** |"))
+        self.assertIn(patch.read_text("utf-8").rstrip(), text)
+        self.assertNotIn(str(patch), text)
+
+    def test_summary_fits_in_a_comment(self):
+        view = {"ideas": [], "plan": {"goal": "目标"}, "conclusion": None, "lean": {"diff": "+~~~~~~~\n"}}
+        self.assertIn("\n~~~~~~~~diff\n+~~~~~~~\n~~~~~~~~\n", as_markdown(view, [], ["报告"]))
+        view["lean"]["diff"] *= 9000
+        text = as_markdown(view, [], ["报告"])
+        self.assertLess(len(text), 60_000)
+        self.assertIn("放不全", text)
+        self.assertIn("\n报告\n", text)
 
     def test_commands_are_written_the_way_the_user_started_it(self):
         journal = Namespace(path=DEFAULT)

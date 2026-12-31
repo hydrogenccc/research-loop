@@ -108,10 +108,13 @@ research-loop diff --proven <编号>           # 取出只含真有用改动的�
 
 ### 让每个 PR 自动复验
 
-AI 直接提 PR 时，在仓库里加一个 `.github/workflows/audit.yml`，结果和精简版的补丁会写进这次运行的摘要：
+AI 直接提 PR 时，在仓库里加一个 `.github/workflows/audit.yml`，结果会评论在 PR 下面，精简版的补丁也在里面，[看一个真实的例子](https://github.com/hydrogenccc/research-loop/pull/1)：
 
 ```yaml
 on: pull_request
+permissions:
+  contents: read
+  pull-requests: write   # 用来评论。不想评论就去掉这行和下面的 comment，结果在运行摘要里
 jobs:
   audit:
     runs-on: ubuntu-latest
@@ -124,12 +127,13 @@ jobs:
         with:
           plan: plan.json
           range: HEAD..${{ github.event.pull_request.head.sha }}
+          comment: true
           requirements: requirements.txt   # 智能体用到的第三方库，没有就不写
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}   # 计划里用到几个密钥就写几个，不问模型就不写
 ```
 
-只有 `.github/` 里的文件例外：GitHub 会用 PR 里的那一份，所以改到它的 PR 要人先看。别人从 fork 提的 PR 也能复验，只是拿不到密钥，要问模型的智能体跑不了，这也是 GitHub 定的。
+只有 `.github/` 里的文件例外：GitHub 会用 PR 里的那一份，所以改到它的 PR 要人先看。别人从 fork 提的 PR 也能复验，只是拿不到密钥，也不能评论：要问模型的智能体跑不了，结果只写在运行摘要里。这也是 GitHub 定的。
 
 ### 复验提交时发生了什么
 
