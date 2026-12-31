@@ -33,7 +33,7 @@ uv run --locked research-loop audit examples/audit_demo/plan.json origin/main..o
 uv run --locked research-loop-desk     # 在页面里看每处改动的结果和代码
 ```
 
-这是另一个真实例子：AI 改一个检索程序，留下 5 处改动，自己测的正确率从 29% 涨到 60%。重考以后，只有前 2 处真有用。去掉后 3 处，正确率几乎一样，多写的代码少了一半。
+这是另一个真实例子：AI 改一个检索程序，留下 5 处改动，自己测的正确率从 29% 涨到 60%。重考以后，只有前 2 处真有用。去掉后 3 处，正确率几乎一样，多写的代码少了一半。想跑最上面那个客服机器人，见 [`rag_demo`](examples/rag_demo)：同样不用密钥，在本机开一个向量模型，约 4 分钟。
 
 ![5 处改动的重考结果](docs/audit.png)
 
@@ -99,9 +99,10 @@ research-loop diff --proven <编号>           # 取出只含真有用改动的�
 - **智能体有好几个文件时**：`editable` 只写允许 AI 改的，代码引用到的其他 `.py` 会自动带上。知识库这类文件要写进 `readable`，见[计划里还能写什么](#计划里还能写什么)。
 - **一张表装不下时**：比如要改的是训练代码，就[自己写出题和打分](#自己写出题和打分)。
 
-三个示例可以照着改：
+四个示例可以照着改：
 
 - [`audit_demo`](examples/audit_demo)：复验检索程序的提交，不用密钥。
+- [`rag_demo`](examples/rag_demo)：视频里的客服机器人，三个文件的 RAG 检索程序，用本机的向量模型。
 - [`agent_demo`](examples/agent_demo)：用一张题目表，改进会问大模型的客服意图识别智能体。
 - [`explore_demo`](examples/explore_demo)：改进一段训练代码，也可以换成开源编码智能体 Aider 来改。
 
@@ -244,4 +245,4 @@ uv run --locked python evaluation/run_eval.py       # 埋入问题的 30 个案�
 
 ## 许可证
 
-代码用 [MIT 许可证](LICENSE)。示例数据 `questions.csv` 来自 [Banking77](https://github.com/PolyAI-LDN/task-specific-datasets)，作者 PolyAI，许可证是 CC BY 4.0。
+代码用 [MIT 许可证](LICENSE)。示例数据 `questions.csv` 来自 [Banking77](https://github.com/PolyAI-LDN/task-specific-datasets)，作者 PolyAI，许可证是 CC BY 4.0。`examples/rag_demo` 里的文章和题目来自 [WixQA](https://huggingface.co/datasets/Wix/WixQA)，作者 Wix，MIT 许可证。
