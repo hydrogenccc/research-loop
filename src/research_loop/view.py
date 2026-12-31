@@ -101,14 +101,14 @@ def _costs(plan, runs):
     for r in runs:
         row = r["row"]
         if r["split"] == "test" and row.get("model") and row.get("items"):
-            one = total.setdefault(r["code"], dict.fromkeys(("questions", "calls", "input", "cached", "output"), 0))
+            one = total.setdefault(r["code"], dict.fromkeys(("questions", "calls", "input", "cached", "output", "ranks"), 0))
             one["questions"] += len(row["items"])
-            for name in ("calls", "input", "cached", "output"):
-                one[name] += row["model"][name]
+            for name in ("calls", "input", "cached", "output", "ranks"):
+                one[name] += row["model"].get(name, 0)  # 以前的记录里没有 ranks
     prices, out = plan["model"].get("prices"), {}
     for code, one in total.items():
         n = one.pop("questions")
-        out[code] = {name: round(value / n, 2) for name, value in one.items()}
+        out[code] = {name: round(value / n, 2) for name, value in one.items() if name != "ranks"}
         if prices:  # 每千道题的价钱
             out[code]["price"] = round(1000 * price(prices, one) / n, 4)
     return out

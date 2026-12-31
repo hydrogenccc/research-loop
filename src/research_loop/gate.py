@@ -37,7 +37,7 @@ from urllib.request import Request, urlopen
 from dotenv import dotenv_values
 
 DEEPSEEK = "https://api.deepseek.com"
-CHAT, VECTORS = "/chat/completions", "/embeddings"
+CHAT, VECTORS, RANKS = "/chat/completions", "/embeddings", "/rerank"
 BIGGEST = 10_000_000  # 一次提问最多这么多字节。知识库常常一次送来几千段
 WAITS = (1, 2, 4, 8, 16)  # 服务繁忙时隔几秒再问
 
@@ -47,11 +47,18 @@ class Refused(Exception):
 
 
 def services(model):
-    """计划里的 model 用到哪几家服务，按 {接口: 服务} 返回。向量模型没写地址，就和对话用同一家。"""
+    """计划里的 model 用到哪几家服务，按 {接口: 服务} 返回。向量和重排模型没写地址，就和对话用同一家。"""
     found = {CHAT: model} if "name" in model else {}
-    if "embedding" in model:
-        found[VECTORS] = {name: model[name] for name in ("url", "key") if name in model} | model["embedding"]
+    for path, kind in ((VECTORS, "embedding"), (RANKS, "rerank")):
+        if kind in model:
+            found[path] = {name: model[name] for name in ("url", "key") if name in model} | model[kind]
     return found
+
+
+def _address(service, path):
+    """计划里的地址写到接口名前面为止。重排接口的结尾各家不一样，有的是 /reranks，所以也可以写全。"""
+    url = service.get("url", DEEPSEEK).rstrip("/")
+    return url if url.endswith((RANKS, RANKS + "s")) else url + path
 
 
 def key_name(service):
@@ -71,9 +78,9 @@ def key_for(service):
 
 
 def price(prices, used):
-    """这些 token 一共多少钱。单价是每百万 token 的。"""
+    """这些 token 一共多少钱，加上重排花的。单价是每百万 token 的。"""
     return ((used["input"] - used["cached"]) * prices["input"] + used["cached"] * prices["cached"]
-            + used["output"] * prices["output"]) / 1e6
+            + used["output"] * prices["output"]) / 1e6 + used.get("ranks", 0)
 
 
 def money(amount):
@@ -168,6 +175,13 @@ class _Unix(_Server):
         self.server_name, self.server_port = "gate", 0
 
 
+def _rank_tokens(reply, body):
+    """重排用了多少 token，各家写的地方不一样。都没写就按一个字一个 token 往多里估，花费才不会超过上限。"""
+    used = reply.get("usage") or reply.get("tokens") or (reply.get("meta") or {}).get("tokens") or {}
+    return (used.get("total_tokens") or used.get("prompt_tokens") or used.get("input_tokens")
+            or sum(len(str(body["query"])) + len(str(one)) for one in body["documents"]))
+
+
 class Gate:
     """一次运行用一个窗口。scope 相同的几次运行，同样的提问共用回答。"""
 
@@ -175,8 +189,8 @@ class Gate:
         self.model, self.answers, self.scope, self.services = model, answers, scope, services(model)
         self.keys = {path: key_for(service) for path, service in self.services.items()}
         self.token, self.lock, self.seen = secrets.token_urlsafe(24), threading.Lock(), Counter()
-        # 前几项按代码问了多少算，不管是不是重复的；paid 是真花出去的钱，重复的提问不另花钱，其中 vectors 是算向量花的
-        self.used = {"calls": 0, "reused": 0, "input": 0, "cached": 0, "output": 0, "paid": 0, "vectors": 0}
+        # 前几项按代码问了多少算，不管是不是重复的；paid 是真花出去的钱，重复的提问不另花钱，其中 vectors 是算向量花的。ranks 是重排值多少钱
+        self.used = {"calls": 0, "reused": 0, "input": 0, "cached": 0, "output": 0, "paid": 0, "vectors": 0, "ranks": 0}
         self.trouble = None  # 模型服务本身出了故障。这时不能怪到代码头上
         self.over = 0  # 次数用完以后又问了几次
         self.blank = 0  # 有几次回答是空的：思考把长度上限用光了，还没开口
@@ -195,13 +209,15 @@ class Gate:
 
     def env(self):
         """代码靠这些连上窗口。原来放密钥的变量也有，里面换成了临时口令，所以照着变量名取密钥的代码不用改。"""
-        names = {CHAT: "OPENAI_MODEL", VECTORS: "OPENAI_EMBEDDING_MODEL"}
+        names = {CHAT: "OPENAI_MODEL", VECTORS: "OPENAI_EMBEDDING_MODEL", RANKS: "OPENAI_RERANK_MODEL"}
         return ({key_name(one): self.token for one in self.services.values() if key_name(one)}
                 | {names[path]: one["name"] for path, one in self.services.items()}
                 | ({} if self.unix else {"OPENAI_BASE_URL": f"http://127.0.0.1:{self.port}/v1"})
                 | {"OPENAI_API_KEY": self.token, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"})
 
     def _handler(gate):
+        kinds = {CHAT: gate.answer, VECTORS: gate.embed, RANKS: gate.rerank, RANKS + "s": gate.rerank}
+
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 body = {}
@@ -209,13 +225,13 @@ class Gate:
                     size = int(self.headers.get("Content-Length") or 0)
                     if not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + gate.token):
                         status, reply = 401, "密钥不对"
-                    elif not self.path.endswith((CHAT, VECTORS)):
-                        status, reply = 404, f"这个窗口只支持 {CHAT} 和 {VECTORS}，不支持 {self.path[:100].removeprefix('/v1')}"
+                    elif not (use := next((one for path, one in kinds.items() if self.path.endswith(path)), None)):
+                        status, reply = 404, f"这个窗口只支持 {CHAT}、{VECTORS} 和 {RANKS}，不支持 {self.path[:100].removeprefix('/v1')}"
                     elif not 0 < size <= BIGGEST:
                         status, reply = 413, f"一次提问不能超过 {BIGGEST} 字节"
                     else:
                         body = json.loads(self.rfile.read(size))
-                        status, reply = (gate.embed if self.path.endswith(VECTORS) else gate.answer)(body)
+                        status, reply = use(body)
                 except (ValueError, AttributeError, TypeError) as error:
                     status, reply = 400, f"提问的格式不对：{error}"
                 if isinstance(reply, str):
@@ -330,11 +346,39 @@ class Gate:
         sizes = [len(str(text)) + 1 for text in wanted.values()]  # 服务只说一共多少 token，按长短分摊到每一段
         return {name: {"vector": _packed(row["embedding"]), "tokens": tokens * size / sum(sizes)} for name, row, size in zip(wanted, rows, sizes)}
 
+    def rerank(self, body):
+        """给一组文字打分，看哪段和提问最相关，返回 (状态码, 回答或出错说明)。
+
+        有的模型给一段打分时会看同一批里的其他段，所以按整个请求记，不拆成一段一段。一模一样的请求只付一次钱。
+        """
+        if not (service := self.services.get(RANKS)):
+            return 404, "计划里没有写重排模型。在 model 里加上 rerank 就能用"
+        if body.get("model", service["name"]) != service["name"]:
+            return 403, f"这次实验重排固定用 {service['name']}，不能换成 {body['model']}"
+        if not body.get("query") or not body.get("documents"):
+            return 400, "重排要有 query 和 documents，都不能是空的"
+        text = json.dumps(body | {"model": service["name"]} | service.get("options", {}), ensure_ascii=False, sort_keys=True)
+        name = hashlib.sha256(json.dumps([_address(service, RANKS), text]).encode()).hexdigest()
+        try:
+            reply, new = self.answers.get(name, lambda: self._ask(RANKS, text, "results"))
+        except Refused as error:
+            return 400, f"模型服务拒绝了这次提问：{error}"
+        except OSError as error:
+            self.trouble = str(error)
+            return 502, self.trouble
+        worth = _rank_tokens(reply, body) * service.get("price", 0) / 1e6
+        if new and worth:
+            self.answers.pay(worth)
+        with self.lock:
+            self.used["ranks"] += worth
+            self.used["paid"] += worth if new else 0
+        return 200, reply
+
     def _ask(self, path, text, wanted):
         """真的去问一次服务。wanted 是回答里必须有的那一项。"""
         self.answers.check()
         head = {"Authorization": "Bearer " + self.keys[path]} if self.keys[path] else {}
-        request = Request(self.services[path].get("url", DEEPSEEK).rstrip("/") + path, text.encode(), head | {"Content-Type": "application/json"})
+        request = Request(_address(self.services[path], path), text.encode(), head | {"Content-Type": "application/json"})
         for wait in (*WAITS, None):
             try:
                 with urlopen(request, timeout=120) as response:

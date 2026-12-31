@@ -45,7 +45,8 @@ def _prompt(plan, files, history, broken, in_folder=False):
     model = plan.get("model") or {}
     keep = "函数名和参数" if plan.get("questions") else "命令行参数和输出格式"
     limits = ((f"只能问 {model['name']} 这一个模型，每次运行最多问 {model['calls']} 次。" if "name" in model else "")
-              + (f"算向量只能用 {model['embedding']['name']}。" if "embedding" in model else "")) or "只用一个线程。"
+              + (f"算向量只能用 {model['embedding']['name']}。" if "embedding" in model else "")
+              + (f"重排只能用 {model['rerank']['name']}。" if "rerank" in model else "")) or "只用一个线程。"
     draft = "" if not broken else (f"上一稿“{broken['idea']}”不能用：{broken['error']}\n" + (
         "文件夹里已经是上一稿的代码。" if in_folder else f"上一稿代码：{json.dumps(broken['files'], ensure_ascii=False)}\n"))
     if plan.get("remove"):

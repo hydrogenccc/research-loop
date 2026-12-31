@@ -33,6 +33,19 @@ def embed(texts):
     return found[0] if isinstance(texts, str) else found
 
 
+def rerank(question, texts):
+    """给每段文字打分，看它和问题有多相关。返回一组小数，顺序和文字一样，越大越相关。"""
+    if "OPENAI_RERANK_MODEL" not in os.environ:
+        raise RuntimeError("计划的 model 里没有写 rerank，不能用 rerank")
+    texts = list(texts)
+    scores = [float("-inf")] * len(texts)
+    if texts:
+        body = {"model": os.environ["OPENAI_RERANK_MODEL"], "query": question, "documents": texts, "top_n": len(texts)}
+        for row in _post("/rerank", body)["results"]:
+            scores[row["index"]] = row["relevance_score"]
+    return scores
+
+
 def _post(path, body):
     request = Request(os.environ["OPENAI_BASE_URL"] + path, json.dumps(body).encode(),
                       {"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"], "Content-Type": "application/json"})
@@ -74,7 +87,7 @@ def main(input_dir, output_dir, call, _seed):
 
     def one(row):
         try:
-            return {"answer": settle(function(**{k: v for k, v in (row | {"ask": ask, "embed": embed}).items() if takes_all or k in takes}))}
+            return {"answer": settle(function(**{k: v for k, v in (row | {"ask": ask, "embed": embed, "rerank": rerank}).items() if takes_all or k in takes}))}
         except Exception as error:  # 一道题出错，只算这一道没答对
             return {"error": f"{type(error).__name__}: {error}"[:300]}
 

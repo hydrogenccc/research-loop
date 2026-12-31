@@ -242,6 +242,14 @@ class TableTest(unittest.TestCase):
                       "def answer(question, ask):\n    return ask(question)\n"}, "test", 0)["error"])
         self.assertIn("没有写 embedding，不能用 embed", run_once(*self.plan(code, editable=["agent.py", "rag"]), "test", 0)["error"])
 
+    def test_scores_from_rerank_keep_the_order_of_the_texts(self):
+        _, url = self.upstream()
+        code = "def answer(question, rerank):\n    return str(rerank(question, ['知', '知知知', '知知']))\n"
+        plan, files = self.plan(code, model={"rerank": {"name": "ranker", "url": url}})
+        self.assertIn("rerank(问题, 一组文字)", plan["context"])
+        row = run_once(plan, files, "test", 0)
+        self.assertIn("[1, 3, 2]", row.get("sample", ""), row.get("error"))
+
     def test_model_comes_in_as_ask(self):
         upstream, url = self.upstream()
         model = {"name": "small", "key": "FAKE_KEY", "url": url}

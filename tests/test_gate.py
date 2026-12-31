@@ -91,6 +91,10 @@ class Upstream(BaseHTTPRequestHandler):
             reply = {"data": [{"index": i, "embedding": [len(t), 0.5]} for i, t in enumerate(texts)][::-1], "usage": {"prompt_tokens": 100 * len(texts)}}
             status = 400 if len(texts) > 3 or any("太长" in t for t in texts) else status
             time.sleep(server.slow)
+        if self.path.endswith(("/rerank", "/reranks")):  # 分数是文字的长度，从高到低返回。/reranks 那家不说用了多少 token
+            ranked = sorted(enumerate(body["documents"]), key=lambda one: -len(one[1]))
+            reply = {"path": self.path, "results": [{"index": i, "relevance_score": len(text)} for i, text in ranked]}
+            reply |= {"usage": {"total_tokens": 50}} if self.path.endswith("rerank") else {}
         self.send_response(status)
         self.end_headers()
         self.wfile.write(json.dumps(reply if status == 200 else {"error": "余额不足"}).encode())
@@ -141,7 +145,7 @@ class GateTest(unittest.TestCase):
         row = run_once(plan, files, "dev", 0)
         self.assertEqual(row["status"], "ok", row.get("error"))
         self.assertEqual(json.loads(row["notes"]), [["1"], "连不上", False])
-        self.assertEqual(row["model"], {"calls": 1, "reused": 0, "input": 10, "cached": 4, "output": 2, "paid": 0, "vectors": 0})
+        self.assertEqual(row["model"], {"calls": 1, "reused": 0, "input": 10, "cached": 4, "output": 2, "paid": 0, "vectors": 0, "ranks": 0})
         key, body = self.upstream.asked[0]
         self.assertEqual((key, body["model"], body["max_tokens"]), ("Bearer real-key", "small", 9))
 
@@ -291,7 +295,7 @@ class GateTest(unittest.TestCase):
 
     def test_why_the_window_refused_is_told(self):
         plan, files = self.plan("甲")
-        for path, why in (("/rerank", "只支持 /chat/completions 和 /embeddings，不支持 /rerank"),
+        for path, why in (("/rerank", "计划里没有写重排模型。在 model 里加上 rerank 就能用"), ("/images", "只支持 /chat/completions、/embeddings 和 /rerank，不支持 /images"),
                           ("/embeddings", "计划里没有写向量模型。在 model 里加上 embedding 就能用")):
             row = run_once(plan, {"agent.py": files["agent.py"].replace("/chat/completions", path)}, "dev", 0, False, Answers())
             self.assertRegex(explain(plan, row["error"]), f"HTTP Error 404.+问模型时被拒绝：.*{why}")
@@ -339,6 +343,21 @@ class GateTest(unittest.TestCase):
             self.assertEqual(window.embed({"input": ["甲"]})[0], 200)  # 算过的不花钱
             self.assertIn("已经花了 5，到了上限 5", window.trouble)
 
+    def test_the_same_ranking_is_paid_once(self):
+        ranks = {"name": "ranker", "url": self.model["url"], "key": "VECTOR_KEY", "price": 20_000}
+        ask = {"query": "问", "documents": ["甲", "乙乙乙", "丙丙"]}
+        with Gate(self.model | {"rerank": ranks}, Answers(), "x") as window:
+            for _ in range(2):
+                status, reply = window.rerank(ask)
+                self.assertEqual((status, [row["index"] for row in reply["results"]]), (200, [1, 2, 0]))
+            self.assertEqual((window.used["paid"], window.used["ranks"]), (1, 2))  # 真花一次；比较每版费用时按问了两次算
+            self.assertEqual([key for key, _ in self.upstream.asked], ["Bearer real-key-2"])
+            self.assertEqual([window.rerank(ask | more)[0] for more in ({"documents": []}, {"model": "别的"})], [400, 403])
+        with Gate({"rerank": ranks | {"url": self.model["url"] + "/v2/reranks"}}, Answers(), "x") as window:
+            self.assertEqual(window.rerank(ask)[1]["path"], "/v2/reranks")
+            self.assertAlmostEqual(window.used["paid"], 0.18)  # 没说用了多少 token，按 9 个字算
+            self.assertEqual((window.env()["OPENAI_RERANK_MODEL"], window.answer({"messages": []})[0]), ("ranker", 404))
+
     def test_keys_only_go_where_the_plan_says(self):
         """没写 key 就不带密钥。原来会把 DeepSeek 的密钥发给计划里写的别家服务。"""
         with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "deepseek-key"}):
@@ -370,7 +389,9 @@ class GateTest(unittest.TestCase):
                 ({"name": "bge", "url": "http://x"}, 5, "embedding 里就要写 price")):
             with self.assertRaisesRegex(StudyError, why):
                 check_model({"embedding": embedding} | ({"budget": budget} if budget else {}))
-        for model in ({}, {"embedding": {"name": "bge", "url": "http://x", "price": 0}, "budget": 1}, {"name": "a", "calls": 1, "url": "http://x", "embedding": {"name": "b"}}):
+        with self.assertRaisesRegex(StudyError, "默认的 DeepSeek 没有重排接口"):
+            check_model({"name": "deepseek-flash", "calls": 1, "rerank": {"name": "ranker"}})
+        for model in ({}, {"rerank": {"name": "ranker", "url": "http://x"}}, {"embedding": {"name": "bge", "url": "http://x", "price": 0}, "budget": 1}, {"name": "a", "calls": 1, "url": "http://x", "embedding": {"name": "b"}}):
             check_model(model)
         for model in ({"name": "a"}, {"calls": 3}, {"budget": 3}, {"name": "a", "calls": 0}, {"calls": 3, "embedding": {"name": "bge", "url": "http://x"}}):
             with self.assertRaises(StudyError):

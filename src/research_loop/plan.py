@@ -10,7 +10,7 @@ from pathlib import Path
 from research_loop import table
 from research_loop.check import _number
 from research_loop.commits import History, here
-from research_loop.gate import DEEPSEEK, VECTORS, services
+from research_loop.gate import DEEPSEEK, RANKS, VECTORS, services
 from research_loop.source import follow, module_file
 from research_loop.study import StudyError
 
@@ -126,25 +126,27 @@ def with_modules(plan, files):
 
 
 def check_model(model):
-    """智能体要问的模型。对话模型要写 name 和 calls（每次运行最多问几次），向量模型写在 embedding 里，两种可以只写一种。"""
-    known = {"name": str, "calls": int, "url": str, "key": str, "options": dict, "prices": dict, "budget": (int, float), "embedding": dict}
+    """智能体要问的模型。对话模型要写 name 和 calls（每次运行最多问几次），向量模型写在 embedding 里，重排模型写在 rerank 里，用到哪种写哪种。"""
+    known = {"name": str, "calls": int, "url": str, "key": str, "options": dict, "prices": dict, "budget": (int, float), "embedding": dict, "rerank": dict}
     _fields(model, known, "model")
-    if model and "embedding" not in model and "name" not in model or ("name" in model) != ("calls" in model):
-        raise StudyError("model 里要有 name（模型名）和 calls（每次运行最多问几次）；只算向量的话，只写 embedding")
+    if model and not {"name", "embedding", "rerank"} & set(model) or ("name" in model) != ("calls" in model):
+        raise StudyError("model 里要有 name（模型名）和 calls（每次运行最多问几次）；不问对话模型的话，只写 embedding 或 rerank")
     prices = model.get("prices", {})
     if prices and (set(prices) != {"input", "cached", "output"} or any(_number(p) is None for p in prices.values())):
         raise StudyError("prices 要写明 input、cached、output，单位是每百万 token 的价格")
-    if "embedding" in model:
-        _fields(model["embedding"], {"name": str, "url": str, "key": str, "options": dict, "price": (int, float)}, "embedding")
-        if "name" not in model["embedding"]:
-            raise StudyError("embedding 里要有 name（向量模型的名字）")
-        if services(model)[VECTORS].get("url", DEEPSEEK).startswith(DEEPSEEK):
-            raise StudyError("embedding 里要写 url（向量服务的地址，到 /embeddings 前面为止）和 key（密钥的变量名）。默认的 DeepSeek 没有向量接口")
+    for kind, path, what in (("embedding", VECTORS, "向量"), ("rerank", RANKS, "重排")):
+        if kind not in model:
+            continue
+        _fields(model[kind], {"name": str, "url": str, "key": str, "options": dict, "price": (int, float)}, kind)
+        if "name" not in model[kind]:
+            raise StudyError(f"{kind} 里要有 name（{what}模型的名字）")
+        if services(model)[path].get("url", DEEPSEEK).startswith(DEEPSEEK):
+            raise StudyError(f"{kind} 里要写 url（{what}服务的地址，到 {path} 前面为止）和 key（密钥的变量名）。默认的 DeepSeek 没有{what}接口")
+        if "budget" in model and "price" not in model[kind]:
+            raise StudyError(f"写了 budget，{kind} 里就要写 price（每百万 token 的价格），不收费就写 0")
     if "budget" in model:
         if model["budget"] <= 0 or "name" in model and not prices:
             raise StudyError("budget（最多花多少钱）要大于 0，还要写明 prices，不然算不出花了多少")
-        if "embedding" in model and "price" not in model["embedding"]:
-            raise StudyError("写了 budget，embedding 里就要写 price（每百万 token 的价格），不收费就写 0")
 
 
 def _fields(given, known, where):
