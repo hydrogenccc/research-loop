@@ -55,6 +55,23 @@ class AnswersTest(Repo):
         self.assertIn("坏了", report.versions[1].found.error)
         self.assertEqual((report.versions[2].versus, report.stop.at, report.whole.verdict), (0, 2, BETTER))
 
+    def test_a_commit_that_breaks_halfway_does_not_spoil_the_others(self):
+        broken = {"agent.py": AGENT.format(level=.7, note="") + "if questions[0] >= 200:\n    raise SystemExit('做到一半坏了')\n"}
+        self.save("真的更好", level=.7)
+        self.save("做到一半才坏", broken)
+        report = self.audit(require="better")
+        self.assertEqual((self.verdicts(report), report.last, report.stop.at, report.whole.verdict, report.passed), ([BETTER, BROKEN], 1, 1, BETTER, False))
+        self.assertAlmostEqual(report.versions[1].right - report.versions[0].right, report.whole.diff)
+        self.assertIn("做到一半坏了", report.versions[2].found.error)
+        self.save("修好了", level=.7)
+        report = self.audit(store=Store())
+        self.assertEqual((self.verdicts(report), report.versions[3].versus, report.stop.at), ([BETTER, BROKEN, UNSURE], 1, 1))
+        self.save("起点也是做到一半才坏", broken)
+        self.start()
+        self.save("再改一处", level=.72)
+        with self.assertRaisesRegex(AuditError, "改动之前的那一版答到第 3 批题时出了问题，后面没法比较。退出码 1：做到一半坏了。处理好以后"):
+            self.audit()
+
     def test_the_last_commit_is_broken(self):
         self.save("真的更好", level=.7)
         self.save("写坏了", {"agent.py": "raise SystemExit('坏了')\n"})
@@ -146,7 +163,11 @@ class FilesTest(Repo):
     def test_bad_ranges_are_explained(self):
         nothing = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # Git 里空文件夹的固定编号
         self.git("branch", "empty", self.git("commit-tree", nothing, "-m", "什么都没有").strip())
-        for span, message in (("start..main", "没有提交改过"), ("没有这个..main", "Git 出错"), ("--all..main", "提交范围要写成"), ("empty..main", "起点要选改动之前")):
+        with self.assertRaisesRegex(AuditError, "一个提交也没有.*要是 AI 改完还没有提交，就先提交"):
+            self.audit("start..main")
+        self.save("只改了说明", {"README.md": "说明"})
+        for span, message in (("start..main", "没有提交改过 agent.py"), ("没有这个..main", "找不到 没有这个，看看是不是写错了。本机的分支：empty、main、start"), ("main..start", "两头是不是写反了"),
+                              ("main", "提交范围要写成"), ("--all..main", "提交范围要写成"), ("empty..main", "起点要选改动之前")):
             with self.subTest(span), self.assertRaisesRegex(AuditError, message):
                 self.audit(span)
 
@@ -246,6 +267,15 @@ class AgainTest(Repo):
         self.assertEqual((first.attempt, second.attempt), (1, 2))
         self.assertEqual([one.found for one in second.versions[1:3]], [one.found for one in first.versions[1:]])  # 考过的沿用当时的结论
 
+    def test_answers_from_an_earlier_check_are_all_used(self):
+        """以前答过的题不花钱，再查时全用上。只拿第一批就下结论的话，范围会宽得离谱。"""
+        self.save("又好一点", level=.77)
+        first = self.audit()
+        self.save("跑不起来", {"agent.py": "1 / 0\n"})
+        second = self.audit()
+        self.assertEqual((first.stop.at, second.stop.at), (3, 3))
+        self.assertLess(second.stop.risk, first.stop.risk + .03)
+
     def test_adding_questions_after_seeing_the_result_counts_as_another_try(self):
         self.audit()
         self.git("rm", "-q", "--cached", "plan.json")
@@ -335,6 +365,24 @@ class CommandTest(Repo):
         code, _, err = self.run_main("--budget", "3")
         self.assertEqual(code, 2)
         self.assertIn("要在计划的 model 里写明 prices", err)
+
+    def test_simple_mistakes_are_explained_in_plain_words(self):
+        bare = self.root.parent / "没有仓库"
+        bare.mkdir()
+        for path, text, message in ((self.root / "paln.json", None, "找不到计划文件"), (self.root / "bad.json", '{"goal": "答得更准"\n "editable": []}', "bad.json 第 2 行附近写得不对"),
+                                    (self.root / "gbk.json", '{"goal": "答得更准"}'.encode("gbk"), "gbk.json 读不出来"), (bare / "plan.json", json.dumps(PLAN), "读不到 Git 仓库。还没建的话，先运行 git init")):
+            if text is not None:
+                path.write_bytes(text if isinstance(text, bytes) else text.encode())
+            with self.subTest(path.name), redirect_stderr(StringIO()) as err:
+                self.assertEqual(main(["audit", str(path), "start..main"]), 2)
+                self.assertIn(message, err.getvalue())
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()) as err:
+            main([])
+        self.assertIn("起点是改动之前的那个提交", err.getvalue())
+
+    def test_changes_not_committed_yet_are_pointed_out(self):
+        self.write({"agent.py": AGENT.format(level=.9, note="还没提交")})
+        self.assertIn("注意：agent.py 有改了还没提交的内容，没有算进来", self.run_main()[2])
 
     def test_ctrl_c_stops_at_once_and_can_go_on(self):
         self.save("慢", {"agent.py": "import time\ntime.sleep(15)\n" + AGENT.format(level=.7, note="")})

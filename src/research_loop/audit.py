@@ -48,6 +48,7 @@ class Exam:
         self.marks = table.marks(plan) if plan.questions else [self.paper(0).asked]  # 自己写的出题程序，看不出一道一道的题
         self.name = digest_of(plan.rules, plan.batches, self.marks, self.ids)[:16]  # 同样的代码、题和考法，就是同一次检查，换台电脑再跑也不算新的
         self.purse = Purse(store, self.name, budget or plan.model.get("budget", math.inf))
+        self.before = store.begin(self.name)  # 开跑之前就存着多少条结果
 
     def paper(self, batch):
         if batch not in self.papers:
@@ -65,8 +66,14 @@ class Exam:
         return digest_of(self.plan.setting, at[0], self.paper(at[1]).mark)
 
     def have(self, version, batch):
-        """这次检查里答过没有。只看这一次的，中断后接着跑，才会和一口气跑完走同样的路。"""
-        return (self.ids[version], batch) in self.rows
+        """这一批是不是不用再答：这次检查里答过，或者开跑之前就存着，比如刚查过一遍，又加了一个提交再来。
+
+        这次检查中断前答的，不算“存着”，这样接着跑才会和一口气跑完走同样的路。
+        """
+        at = self.ids[version], batch
+        if at not in self.rows and self.before and (kept := self.store.run(self._key(at), self.before)):
+            self.rows[at] = kept
+        return at in self.rows
 
     def broken(self, version):
         """跑坏过，返回报错；没有就是空的。"""
@@ -78,6 +85,8 @@ class Exam:
         if todo:
             self._run(todo, batch)
         rows = {v: self.row(v, batch) for v in versions}
+        if batch and 0 in rows and rows[0]["status"] != "ok":  # 第一批就出问题的，check_first 会说
+            raise AuditError(f"{FIRST}答到第 {batch + 1} 批题时出了问题，后面没法比较。{explain(self.plan, rows[0]['error'])}。处理好以后，再跑一次同样的命令，答过的不会重来")
         return {v: row["items"] if row["status"] == "ok" else explain(self.plan, row["error"]) for v, row in rows.items()}
 
     def _run(self, todo, batch):
@@ -200,14 +209,25 @@ def audit(plan, history, store, isolated=True, tell=print, budget=None, require=
 
 def _answer(exam, require, tell):
     """回答三个问题。返回 (第几次考, {第几个提交: (和哪一版比, 结果)}, 整体的结果, 停在哪, 达没达到要求)。"""
-    plan, store, last = exam.plan, exam.store, len(exam.files) - 1
-    attempt = store.attempt(exam.name, exam.marks)
-    alpha = rate(attempt)
+    last, attempt = len(exam.files) - 1, exam.store.attempt(exam.name, exam.marks)
     exam.ask(list(range(last + 1)), 0)
     if line := exam.foresee():
         tell(line)
-    # 每个提交和前一个能跑的版本比。跑不起来的不占出错的机会，也不连累下一个
-    usable = [version for version in range(last + 1) if not exam.broken(version)]
+    found, steps, whole, end = _compare(exam, attempt, tell)
+    overall, passed = found.get(whole, Found(BROKEN, error=exam.broken(last))), None
+    if require:  # 最后一版跑不起来，就谈不上达到要求
+        passed = not exam.broken(last) and (overall.verdict == BETTER if require == "better" else overall.low > -exam.plan.margin)
+    each = {new: (old, found[old, new]) for old, new in steps}
+    return attempt, {i: each.get(i, (None, Found(BROKEN, error=exam.broken(i)))) for i in range(1, last + 1)}, overall, end, passed
+
+
+def _compare(exam, attempt, tell):
+    """每个提交和前一个能跑的版本比，最后一版和改动之前的比，再找停在哪。跑不起来的不占出错的机会，也不连累下一个。
+
+    返回 ({(旧版, 新版): 结果}, 逐个提交的比较, 整体的比较, 停在哪)。
+    """
+    plan, store, alpha = exam.plan, exam.store, rate(attempt)
+    usable = [version for version in range(len(exam.files)) if not exam.broken(version)]
     steps = list(zip(usable, usable[1:]))
     keys = {(old, new): digest_of(plan.rules, plan.batches, exam.marks, exam.ids[old], exam.ids[new]) for old, new in steps}
     known = {}
@@ -220,16 +240,13 @@ def _answer(exam, require, tell):
     else:
         todo = {pair: alpha * EACH / len(fresh) for pair in fresh} | ({whole: alpha * WHOLE} if steps else {})
     watch(exam, todo, plan.batches, lambda pair, one: pair in keys and tell(f"第 {pair[1]} 个提交：{one.verdict}"), whole)
-    end = stop(exam, last, plan.batches, plan.margin, alpha * STOP)
+    end = stop(exam, len(exam.files) - 1, plan.batches, plan.margin, alpha * STOP)
     found = known | watch(exam, todo, plan.batches, free=True)
+    if any(map(exam.broken, usable)):  # 有的做到一半才跑坏。就当它跑不了，别的重新比，答过的不用再答
+        return _compare(exam, attempt, tell)
     for pair in fresh:
-        if found[pair].verdict != BROKEN:
-            store.keep_verdict(keys[pair], asdict(found[pair]) | {"attempt": attempt})
-    overall, passed = found.get(whole, Found(BROKEN, error=exam.broken(last))), None
-    if require:  # 最后一版跑不起来，就谈不上达到要求
-        passed = not exam.broken(last) and (overall.verdict == BETTER if require == "better" else overall.low > -plan.margin)
-    each = {new: (old, found[old, new]) for old, new in steps}
-    return attempt, {i: each.get(i, (None, Found(BROKEN, error=exam.broken(i)))) for i in range(1, last + 1)}, overall, end, passed
+        store.keep_verdict(keys[pair], asdict(found[pair]) | {"attempt": attempt})
+    return found, steps, whole, end
 
 
 def _version(exam, version, commit, versus, found):

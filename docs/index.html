@@ -108,9 +108,9 @@ uv run --locked research-loop audit examples/audit_demo/plan.json \
 <h2>用在你自己的智能体上</h2>
 <p>准备一张带标准答案的题目表，至少 100 道；一个答题的函数，要问大模型就加一个 <code>ask</code>；再写明哪些文件允许 AI 改：</p>
 <pre>def answer(question, ask):
-    return ask(f"Which intent is this? {question}")</pre>
+    return ask(f"客户说：{question}\n这是投诉还是咨询？只回答“投诉”或“咨询”")</pre>
 <pre>{
-  "goal": "提高客服意图识别的正确率",
+  "goal": "更准地分清投诉和咨询",
   "questions": "questions.csv",
   "editable": ["agent.py"],
   "model": {"name": "deepseek-flash"}

@@ -97,6 +97,8 @@ def _whole(report):
     text = f"{report.metric}从 {first.right:.1%} 到 {last.right:.1%}，{_found(found)}"
     if first.right == last.right == 0:
         text += "。改前改后都一道没答对，多半是答案的写法和标准答案对不上"
+    if first.right == 1:
+        text += "。改动之前就全答对了，题太容易，看不出还能不能更好，要换难一点的"
     if more := _enough(found):
         text += f"。{more}"
     if broken := len(report.versions) - 1 - report.last:
@@ -151,7 +153,8 @@ def footnotes(report):
     sure = (f"以上判断和范围同时都对的把握是 {100 * (1 - RATE):g}%。" if report.attempt == 1 else
             f"这些题已经考过 {report.attempt - 1} 次，所以这次的标准更严。不管再考多少次，所有判断同时都对的把握都不低于 {100 * (1 - 2 * RATE):g}%。")
     early = any(version.found.verdict in (BETTER, WORSE) and version.found.items < report.questions for version in report.versions[1:])
-    return [sure, "看不出：分不清是变好还是碰巧，不等于没用。题越多，分得越清。"] + ["有的提交范围比较宽：已经有了结论，就没有再答下去，省时间和钱。"] * early
+    unsure = any(found.verdict == UNSURE for found in (report.whole, *(version.found for version in report.versions[1:])))
+    return [sure] + ["看不出：分不清是变好还是碰巧，不等于没用。题越多，分得越清。"] * unsure + ["有的提交范围比较宽：已经有了结论，就没有再答下去，省时间和钱。"] * early
 
 
 def _intro(report):

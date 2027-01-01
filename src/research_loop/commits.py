@@ -28,24 +28,29 @@ class History:
 
     def __init__(self, folder, span):
         self.folder, self.texts = str(folder), {}
-        first, _, last = span.partition("..")
-        if not first or span.startswith("-") or last.startswith((".", "-")):
+        first, dots, last = span.partition("..")
+        if not first or not dots or span.startswith("-") or last.startswith((".", "-")):
             raise AuditError("提交范围要写成 起点..终点，例如 main..HEAD。起点是改动之前的那个提交")
-        self.root = Path(self.git("rev-parse", "--show-toplevel").strip())
-        self.last = self.git("rev-parse", "--verify", "--short=12", f"{last or 'HEAD'}^{{commit}}").strip()
+        self.root = Path(self.git("rev-parse", "--show-toplevel", why="读不到 Git 仓库。还没建的话，先运行 git init，把改之前的代码提交一次，改完再提交").strip())
+        self.first, self.last = self.commit(first), self.commit(last or "HEAD")
         # 起点取两边分叉的地方：分叉以后主分支自己的改动，不该算到这些提交头上。
-        base = subprocess.run(["git", "-C", self.folder, "merge-base", first, self.last], capture_output=True, text=True).stdout
-        self.first = base[:12] or first
+        base = subprocess.run(["git", "-C", self.folder, "merge-base", self.first, self.last], capture_output=True, text=True).stdout
+        self.first = base[:12] or self.first
         self.start, self.end, between = self.tree(self.first), self.tree(self.last), f"{self.first}..{self.last}"
         self.touched = set(self.git("log", "--first-parent", "-m", "--name-only", "--relative", "-z", "--format=", between).split("\0")) - {""}
         log = self.git("log", "--reverse", "--first-parent", "--format=%h%x00%s", between)
         self.commits = [line.split("\0") for line in log.split("\n") if line]
 
-    def git(self, *args):
+    def git(self, *args, why="Git 出错"):
         done = subprocess.run(["git", "-C", self.folder, *args], capture_output=True)
         if done.returncode:
-            raise AuditError(f"Git 出错：{done.stderr.decode(errors='replace').strip()[-300:]}")
+            raise AuditError(f"{why}。Git 的原话：{done.stderr.decode(errors='replace').strip()[-300:]}")
         return done.stdout.decode(errors="replace")
+
+    def commit(self, name):
+        """这个名字指的是哪个提交。"""
+        branches = "、".join(self.git("branch", "--format=%(refname:short)").split("\n")[:10]).strip("、") or "一个也没有"
+        return self.git("rev-parse", "--verify", "--short=12", f"{name}^{{commit}}", why=f"找不到 {name}，看看是不是写错了。本机的分支：{branches}").strip()
 
     def tree(self, commit):
         """这个提交里的 {文件名: 内容的编号}。只要普通文件，不跟着链接走。"""
@@ -111,6 +116,8 @@ def read_commits(plan, history):
 
     算进来的文件：editable 里写的、代码引用到的本地模块、提交改过而代码里又提到的（比如提示词）。提交里新建和删掉的都算。
     """
+    if not history.commits:
+        raise AuditError("这个范围里一个提交也没有。两头是不是写反了？改动之前的要写在前面。要是 AI 改完还没有提交，就先提交")
     sealed, editable = set(plan.sealed), plan.editable
 
     def needed(tree):
@@ -159,6 +166,8 @@ def describe(plan, history, original, commits):
         said.append(f"注意：这些提交还改了 {some(fixed)}。它写在 readable 里，所以每一版都用你文件夹里现在的。想把它的改动也算进来，就从 readable 里去掉。")
     if others := changed - names - plan.exam.keys() - plan.given.keys() - {plan.file}:
         said.append(f"注意：这些提交还改了 {some(others)}，代码里没有提到，没有算进来。其实要用到的话，写进 editable 再跑一次。")
+    if loose := [name for name in history.git("diff", "--name-only", "--relative", "-z", "HEAD", "--", *names).split("\0") if name]:
+        said.append(f"注意：{some(loose)} 有改了还没提交的内容，没有算进来。想一起查，就先提交。")
     if mine := {name for name in names if history.only_here(name)}:
         said.append(f"{some(mine)} 不在这些提交里，每一版都用你文件夹里现在的。")
     return [*said, f"要重考 {len(commits)} 个提交，算进来的文件：{some(names)}。你的仓库不会被改动。"]

@@ -2,14 +2,11 @@
 
 客户发来一句话，`agent.py` 问大模型：这句话属于 77 种意图里的哪一种？最初的写法只把 77 个名字列给模型。DeepSeek 改了一处：再挑 8 条最像的、带答案的提问放进去做参考。它在 100 道题上自己试过，说涨了 5 分。提交在 `agent-demo` 分支上。
 
-要一个 [DeepSeek 的密钥](https://platform.deepseek.com)，约一分钟，花五毛多钱。在仓库文件夹里运行：
+要一个 [DeepSeek 的密钥](https://platform.deepseek.com)，约一分钟，花五毛多钱。在仓库文件夹里，把 `.env.example` 复制成 `.env`，填上密钥，再运行：
 
 ```bash
-export DEEPSEEK_API_KEY=你的密钥
 uv run --locked research-loop audit examples/agent_demo/plan.json origin/main..origin/agent-demo
 ```
-
-不想把密钥留在命令记录里，就把 `.env.example` 复制成 `.env` 填好，再 `export RESEARCH_MODEL_ENV="$PWD/.env"`。
 
 ## 跑出来是什么样
 

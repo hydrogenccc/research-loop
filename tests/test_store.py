@@ -116,6 +116,14 @@ class PurseTest(unittest.TestCase):
         with purse.hold(1):
             pass
 
+    def test_it_never_waits_for_nobody(self):
+        """0.1 + 0.2 - 0.2 - 0.1 不等于 0。要是拿剩下的总数来看还有没有人在问，就会一直等下去。"""
+        purse = Purse(Store(), "甲", 1)
+        with purse.hold(.1), purse.hold(.2):
+            pass
+        with self.assertRaisesRegex(OSError, "会超过上限 1"), purse.hold(2):
+            pass
+
 
 if __name__ == "__main__":
     unittest.main()

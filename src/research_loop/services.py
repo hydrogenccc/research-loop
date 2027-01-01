@@ -40,13 +40,16 @@ def key_name(service):
 
 
 def key_for(service):
-    """密钥先从 RESEARCH_MODEL_ENV 指向的文件里找，再从环境变量里找。"""
-    name, path = key_name(service), os.environ.get("RESEARCH_MODEL_ENV", "")
+    """密钥先从 RESEARCH_MODEL_ENV 指向的文件里找，再看环境变量，最后看当前文件夹里的 .env。"""
+    name = key_name(service)
     if not name:
         return ""
-    found = (dotenv_values(path, interpolate=False).get(name) if Path(path).is_file() else None) or os.environ.get(name)
+
+    def written(path):
+        return dotenv_values(path, interpolate=False).get(name) if Path(path).is_file() else None
+    found = written(os.environ.get("RESEARCH_MODEL_ENV", "")) or os.environ.get(name) or written(".env")
     if not found:
-        raise OSError(f"没有找到密钥 {name}。把它设成环境变量，或者填进 .env 再把 RESEARCH_MODEL_ENV 指向它")
+        raise OSError(f"没有找到密钥 {name}。在当前文件夹的 .env 里写一行 {name}=你的密钥，或者把它设成环境变量")
     return found
 
 

@@ -1,11 +1,15 @@
 """隔离环境里问模型、用工具的小窗口。"""
 
 import json
+import os
 import threading
 import time
 import unittest
 from array import array
 from base64 import b64decode
+from contextlib import chdir
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -14,7 +18,14 @@ from helpers import PLAN, Served
 
 from research_loop import AuditError, gate, sandbox
 from research_loop.gate import Gate
-from research_loop.services import CHAT, MESSAGES, RESPONSES, check_model, check_tools
+from research_loop.services import (
+    CHAT,
+    MESSAGES,
+    RESPONSES,
+    check_model,
+    check_tools,
+    key_for,
+)
 from research_loop.store import Purse
 
 # 每批只有一道题。代码把想说的话写进 said.json，打分程序放在报错里带回来。
@@ -142,6 +153,19 @@ class WindowTest(Served):
             self.assertEqual((env["OPENAI_MODEL"], env["OPENAI_EMBEDDING_MODEL"]), ("deepseek-flash", "bge"))
 
     @unittest.skipUnless(sandbox.available(), "这台电脑没有可用的隔离环境")
+    def test_keys_are_found_in_the_env_file_of_the_current_folder(self):
+        with TemporaryDirectory() as place, chdir(place), patch.dict(os.environ):
+            os.environ.pop("DEEPSEEK_API_KEY", None)
+            with self.assertRaisesRegex(OSError, "在当前文件夹的 .env 里写一行 DEEPSEEK_API_KEY=你的密钥"):
+                key_for({"name": "small"})
+            Path(".env").write_text("DEEPSEEK_API_KEY=in-the-folder\n")
+            Path("other.env").write_text("DEEPSEEK_API_KEY=named\n")
+            found = [key_for({"name": "small"})]
+            for name, value in (("DEEPSEEK_API_KEY", "set"), ("RESEARCH_MODEL_ENV", "other.env")):
+                os.environ[name] = value
+                found.append(key_for({"name": "small"}))
+        self.assertEqual(found, ["in-the-folder", "set", "named"])
+
     def test_addresses_written_in_the_code_are_sent_to_the_window(self):
         self.model["embedding"] = self.vectors
         self.begin(files={"agent.py": HARD_CODED.replace("SEARCH", self.url)}, tools={"find": {"url": self.url + "/v2", "key": "VECTOR_KEY"}})

@@ -54,7 +54,7 @@ def main(argv=None):
 def _arguments(argv):
     parser = argparse.ArgumentParser(prog="research-loop", description="AI 改了你的智能体，改动真的有用吗？换它没见过的题，把每一版重考一遍。")
     parser.add_argument("--version", action="version", version=version("research-loop"))
-    commands = parser.add_subparsers(dest="command", required=True, metavar="audit")
+    commands = parser.add_subparsers(dest="command", metavar="audit")
     one = commands.add_parser("audit", help="重考一串提交：整体真的变好了吗，哪几处真有用，停在哪一版就够了")
     one.add_argument("plan", type=Path, metavar="计划", help="比如 plan.json")
     one.add_argument("span", metavar="起点..终点", help="要检查的提交，比如 main..HEAD。起点是改动之前的那个提交")
@@ -67,7 +67,11 @@ def _arguments(argv):
     one.add_argument("--db", type=Path, metavar="文件", help="记录存在哪，默认是仓库里的 .research-loop/store.sqlite3")
     one.add_argument("--before", type=Path, metavar="文件", help="以前的 PR 评论，存成一个文件。从里面数这些题考过几次，给 CI 用")
     one.add_argument("--no-isolation", action="store_true", help="不隔离，直接运行 AI 写的代码。它能读写你的文件，只在一次性的机器上用")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if not args.command:  # 什么都没写，就把用法都列出来
+        one.print_help(sys.stderr)
+        sys.exit(2)
+    return args
 
 
 if __name__ == "__main__":

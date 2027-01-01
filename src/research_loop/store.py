@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS spent (audit TEXT NOT NULL, money REAL NOT NULL, at T
 CREATE TABLE IF NOT EXISTS verdicts (id TEXT PRIMARY KEY, found TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audits (id TEXT PRIMARY KEY, attempt INTEGER NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS used (question TEXT NOT NULL, audit TEXT NOT NULL, PRIMARY KEY (question, audit)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS begun (audit TEXT PRIMARY KEY, runs INTEGER NOT NULL);
 """
 
 
@@ -66,8 +67,14 @@ class Store:
 
     # ---------- 跑过的结果和下过的结论 ----------
 
-    def run(self, name):
-        row = self._one("SELECT row FROM runs WHERE id = ?", name)
+    def begin(self, audit):
+        """这次检查第一次开跑时，已经存着多少条结果。中断后再跑，返回的还是当时的数。"""
+        self._write("INSERT OR IGNORE INTO begun SELECT ?, COALESCE(MAX(rowid), 0) FROM runs", audit)
+        return self._one("SELECT runs FROM begun WHERE audit = ?", audit)[0]
+
+    def run(self, name, until=math.inf):
+        """until 是只看最早存的这么多条。"""
+        row = self._one("SELECT row FROM runs WHERE id = ? AND rowid <= ?", name, until)
         return json.loads(row[0]) if row else None
 
     def keep_run(self, name, row):
@@ -164,7 +171,7 @@ class Purse:
     """一次重考的钱包。问之前先按最贵的情况占住，问完再按实际的结，所以同时在问的再多，也不会花过头。"""
 
     def __init__(self, store, audit="", most=math.inf):
-        self.store, self.audit, self.most, self.held, self.room = store, audit, most, 0.0, threading.Condition()
+        self.store, self.audit, self.most, self.held, self.room = store, audit, most, [], threading.Condition()
 
     @property
     def spent(self):
@@ -181,17 +188,17 @@ class Purse:
             yield
             return
         with self.room:
-            while (spent := self.spent) + self.held + guess > self.most:
-                if not self.held:
+            while (spent := self.spent) + sum(self.held) + guess > self.most:
+                if not self.held:  # 一笔一笔地记。只记总数的话，小数加加减减会剩下零头，看着像还有人在问，就会一直等下去
                     raise OSError(f"已经花了 {money(spent)}，下一次最多可能要 {money(guess)}，会超过上限 {money(self.most)}。"
                                   "想继续，就加上 --budget 写一个更高的上限，再跑一次同样的命令，跑过的不会重来")
                 self.room.wait()
-            self.held += guess
+            self.held.append(guess)
         try:
             yield
         finally:
             with self.room:
-                self.held -= guess
+                self.held.remove(guess)
                 self.room.notify_all()
 
 

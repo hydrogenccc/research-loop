@@ -85,10 +85,11 @@ class AnswerTest(unittest.TestCase):
         found = report(version(1, BROKEN), version(2, BETTER, versus=0), stop=Stop(2, risk=.1))
         self.assertIn("前一个提交跑不起来，所以和改动之前的比", as_text(found))
 
-    def test_all_wrong_before_and_after(self):
-        zero = replace(version(1, UNSURE), right=0)
-        found = replace(report(zero, whole=Found(UNSURE)), versions=(replace(version(0), right=0), zero))
-        self.assertIn("多半是答案的写法和标准答案对不上", self.said(found)[0])
+    def test_questions_that_cannot_tell_are_pointed_out(self):
+        for right, said in ((0, "多半是答案的写法和标准答案对不上"), (1, "改动之前就全答对了，题太容易")):
+            same = replace(version(1, UNSURE), right=right)
+            found = replace(report(same, whole=Found(UNSURE)), versions=(replace(version(0), right=right), same))
+            self.assertIn(said, self.said(found)[0])
 
     def test_says_how_many_questions_would_be_enough(self):
         def said(**found):

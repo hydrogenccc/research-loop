@@ -79,7 +79,11 @@ def load(path, span):
     path = Path(path).resolve()
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+    except FileNotFoundError as error:
+        raise AuditError(f"找不到计划文件 {path}") from error
+    except json.JSONDecodeError as error:
+        raise AuditError(f"{path.name} 第 {error.lineno} 行附近写得不对，看看是不是多了或少了逗号、引号、括号（{error.msg}）") from error
+    except (OSError, UnicodeDecodeError) as error:
         raise AuditError(f"{path} 读不出来：{error}") from error
     if not isinstance(raw, dict):
         raise AuditError("计划必须是 JSON 对象")

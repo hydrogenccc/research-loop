@@ -68,7 +68,7 @@ AI 写的代码不能联网，只能通过一个小窗口问模型：密钥留�
 | `prices`、`budget` | 单价（每百万 token）和最多花多少。快到上限就停，加 `--budget` 写个更高的可以接着跑 |
 | `embedding`、`rerank` | 向量模型和重排模型，可以和对话模型不是一家，字段是 `name`、`url`、`key`、`options`、`price` |
 
-- 密钥放在环境变量里，或者 `RESEARCH_MODEL_ENV` 指向的 `.env` 里。
+- 密钥写在当前文件夹的 `.env` 里，或者设成环境变量。`.env` 放在别处，就用 `RESEARCH_MODEL_ENV` 写明它的路径。被检查的代码看不到密钥。
 - 几版代码答同一批题时，一模一样的提问只真的问一次。这样版本之间的差别只来自改动本身，也省钱。
 - 同一段文字只算一次向量，所以知识库不用先建索引。
 - 重排接口的地址结尾各家不一样：是 `/rerank` 的写到它前面为止，是 `/reranks` 的要写全，比如[阿里云百炼](https://help.aliyun.com/zh/model-studio/rerank)。

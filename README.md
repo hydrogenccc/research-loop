@@ -65,26 +65,29 @@ uv run --locked research-loop audit examples/audit_demo/plan.json origin/main..o
 
 ```csv
 question,answer
-How do I locate my card?,card_arrival
+我的卡都五天了还没寄到,投诉
+新卡要怎么激活？,咨询
 ```
 
 **2. 一个答题的函数。** 参数名就是表里的列名。要问大模型就加一个 `ask`；已经在用 OpenAI 的 SDK 或 LangChain，就照原来的写法，不用改。
 
 ```python
 def answer(question, ask):
-    return ask(f"Which intent is this? {question}")
+    return ask(f"客户说：{question}\n这是投诉还是咨询？只回答“投诉”或“咨询”")
 ```
 
 **3. 一份** `plan.json`，写明哪些文件允许 AI 改：
 
 ```json
 {
-  "goal": "提高客服意图识别的正确率",
+  "goal": "更准地分清投诉和咨询",
   "questions": "questions.csv",
   "editable": ["agent.py"],
   "model": {"name": "deepseek-flash"}
 }
 ```
+
+要问大模型的，把密钥写进当前文件夹的 `.env`：`DEEPSEEK_API_KEY=你的密钥`。换成别家的模型、设花费上限，见[使用手册](docs/GUIDE.md#智能体要问大模型)。
 
 然后把改之前的那个提交，和改完以后的分支告诉它：
 
