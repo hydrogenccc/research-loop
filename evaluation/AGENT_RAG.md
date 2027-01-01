@@ -1,6 +1,6 @@
 # 再验一次：换成多文件的 RAG 检索程序
 
-由 `evaluation/agent_loops.py` 生成。做法和判据都在开跑前[登记](AGENT_LOOPS_PLAN.md)，4 组全部公布，每组的提交、每一版代码和逐题得分在 `agent_runs/`。
+用 [v0.1.0](https://github.com/hydrogenccc/research-loop/tree/v0.1.0) 跑的，由那里的 [`evaluation/agent_loops.py`](https://github.com/hydrogenccc/research-loop/blob/v0.1.0/evaluation/agent_loops.py) 生成。做法和判据都在开跑前[登记](AGENT_LOOPS_PLAN.md)，4 组全部公布，每组的提交、每一版代码和逐题得分在 `agent_runs/`。
 
 DeepSeek 每组提 12 个想法，开发题上涨了就提交。之后用没见过的题逐个复验，再用另一批没用过的题核对标得对不对。成绩和差距的单位都是百分点。
 

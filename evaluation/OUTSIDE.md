@@ -1,6 +1,6 @@
 # 复验别人公开的提交
 
-由 `evaluation/outside.py` 生成。Claude Code、Codex、Cursor、Antigravity 在同一个任务上各自留下的 Git 历史。
+用 [v0.1.0](https://github.com/hydrogenccc/research-loop/tree/v0.1.0) 跑的，由那里的 [`evaluation/outside.py`](https://github.com/hydrogenccc/research-loop/blob/v0.1.0/evaluation/outside.py) 生成。Claude Code、Codex、Cursor、Antigravity 在同一个任务上各自留下的 Git 历史。
 
 提交来自 [Autoresearch with Coding Agents](https://arxiv.org/abs/2607.18064) 公开的历史，数据来自[作者发布的数据集](https://huggingface.co/datasets/nurlingo/quran-recitation-detect-split)（CC BY 4.0）。做法写在程序开头，在看留出题的结果之前就提交了。得分和差距的单位都是百分点。
 

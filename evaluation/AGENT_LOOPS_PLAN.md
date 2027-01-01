@@ -4,7 +4,7 @@
 
 ## 为什么要测
 
-前三轮改的都是训练代码。现在要改的可以是会问大模型的智能体，也可以直接复验 Git 里已有的提交，判断方法换成了按题算证据。[模拟](ITEM_SIM.md)里没有问题，但模拟的改动是编的，还要用真实的模型和题验证。
+前三轮改的都是训练代码。现在要改的可以是会问大模型的智能体，也可以直接复验 Git 里已有的提交，判断方法换成了按题算证据。[模拟](https://github.com/hydrogenccc/research-loop/blob/v0.1.0/evaluation/ITEM_SIM.md)里没有问题，但模拟的改动是编的，还要用真实的模型和题验证。
 
 ## 任务
 
@@ -14,7 +14,7 @@
 | 意图识别 | 问模型，判断客户的一句话属于 77 种意图里的哪一种 | Banking77 | 要 | 1 |
 | 问数 | 问模型，把英文问题变成 SQL，查出来的结果要和标准答案一样 | BIRD 开发集里 8 个较小的数据库 | 要 | 1 |
 
-起始代码都是最简单的写法，见 `agent_tasks/`。要问模型的两个任务只跑 1 组，因为答题要花钱。
+起始代码都是最简单的写法，见 [`agent_tasks/`](https://github.com/hydrogenccc/research-loop/tree/v0.1.0/evaluation/agent_tasks)。要问模型的两个任务只跑 1 组，因为答题要花钱。
 
 ## 怎么测
 
@@ -46,7 +46,7 @@
 
 ## 为什么再跑
 
-第一批没有标错，但有 3 个真改进标成了“看不出”，都是 7 个百分点以下的。于是改了检验：错误率的 20% 给中途查看，80% 留到事先定好的题全部答完时检验一次，理由和核算见[决策记录](../docs/decisions/0004-agents-and-audit.md)和[模拟](ITEM_SIM.md)。规则是看过第一批结果以后改的，所以不能拿第一批来证明它更好，要换新的组。
+第一批没有标错，但有 3 个真改进标成了“看不出”，都是 7 个百分点以下的。于是改了检验：错误率的 20% 给中途查看，80% 留到事先定好的题全部答完时检验一次，理由和核算见[决策记录](https://github.com/hydrogenccc/research-loop/blob/v0.1.0/docs/decisions/0004-agents-and-audit.md)和[模拟](https://github.com/hydrogenccc/research-loop/blob/v0.1.0/evaluation/ITEM_SIM.md)。规则是看过第一批结果以后改的，所以不能拿第一批来证明它更好，要换新的组。
 
 ## 怎么跑
 
