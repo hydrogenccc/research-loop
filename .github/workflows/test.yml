@@ -20,15 +20,17 @@ jobs:
       - run: uv run --locked python evaluation/choices.py
       - run: uv run --locked python evaluation/simulate.py
       - run: uv run --locked python evaluation/loops.py table
-      # 用本仓库自己的 Action 检查 DeepSeek 写的提交，结果在这次运行的摘要里
+      # 用本仓库自己的 Action 检查 DeepSeek 写的提交，结果在这次运行的摘要里。展示用的那个 PR 已经带着这些提交，没有可比的，跳过
       - id: audit
+        if: github.head_ref != 'audit-demo'
         uses: ./
         with:
           plan: examples/audit_demo/plan.json
           range: HEAD..origin/audit-demo
           require: better
           requirements: pyproject.toml
-      - run: grep "整体真的变好了，停在第 2 个提交就够了" "${{ steps.audit.outputs.report }}"
+      - if: github.head_ref != 'audit-demo'
+        run: grep "整体真的变好了，停在第 2 个提交就够了" "${{ steps.audit.outputs.report }}"
       # 评测结果变了却没有更新文件时失败
       - run: git diff --exit-code evaluation
   # 说支持的都要测到：最旧和最新的 Python，还有 macOS。这里用 uv 装的 Python，上面用系统自带的，两种在隔离环境里的摆法不一样
