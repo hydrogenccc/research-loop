@@ -16,6 +16,8 @@ uv run --locked research-loop audit examples/agent_demo/plan.json origin/main..o
 
 模型每次的回答会有一点不同，所以你跑出来的数字不会一模一样。
 
+在这之前还用另外 500 道题跑过一次，是 +9.6（+6.1 至 +13.8），也是真有用。那批题和另一个示例有重复，里面还有 DeepSeek 见过的，所以换掉了。
+
 ## 里面有什么
 
 - `questions.csv`：500 道题，用来重考。
