@@ -1,29 +1,24 @@
 # Research Loop
 
-先读 `README.md`，取舍和理由在 `docs/decisions/`。主线只有一条：AI 改出来的东西，只交给用户经得起复验的部分。
+先读 `README.md`，理由在 `docs/DESIGN.md`。主线只有一条：AI 改完一个智能体，换它没见过的题重考，回答三个问题：整体真的变好了吗，哪几处真有用，停在哪一版就够了。
 
-主线从 `explore.py` 开始读，它把下面几步串起来：
+从 `audit.py` 开始读，它把下面几步串起来：
 
-1. `plan.py` 读计划、锁定出题和打分的文件。`table.py` 把一张题目表换成出题、运行、打分三条命令，`table_run.py` 在隔离环境里逐题调用要改的函数。
-2. 改动从哪来：`commits.py` 从 Git 取每一版代码（`audit`）；`search.py` 让 AI 提想法、涨了先留下（`explore`），`propose.py` 负责问它。`source.py` 找出代码还引用了哪些文件。
-3. `prove.py` 逐个复验，去掉没证实的，先试精简版坏没坏，再换新题验它。`evidence.py` 按题算证据；训练代码按种子算，在 `prove_seeds.py`。
-4. `lab.py` 记账：同一版代码在同一批题上只跑一次。`runner.py` 跑一次，`sandbox.py` 把代码关起来，`gate.py` 是里面问模型的唯一通道，对话、向量、重排都走它，`inside/sitecustomize.py` 让代码里写死的服务商地址也改走它，`trouble.py` 把报错换成人看得懂的话。
-5. `view.py` 从记录算出给人看的结果，`summary.py` 把它写成 PR 里的表格。`study_cli.py` 是命令行，`desk.py` 和 `desk.html` 是工作台，`journal.py` 和 `record.py` 维护只追加的记录。
-
-两个小工具和主线分开：`study.py` 把“A 比 B 好”跑成站得住的结论，`check.py` 检查现成的结果表，`check_report.py` 和 `mcp_server.py` 是它的报告和只读工具。
+1. `plan.py` 读计划、锁定考卷（出题和打分用到的文件）。`table.py` 把一张题目表换成出题、运行、打分三条命令，`table_run.py` 在隔离环境里逐题调用答题的函数。
+2. `commits.py` 从 Git 取出每一版代码，拒绝被提交改过的考卷。`source.py` 找出代码还引用了哪些文件。
+3. `runner.py` 让一版代码答一批题，`sandbox.py` 把它关起来，`gate.py` 是里面问模型、用工具的唯一通道（`services.py` 是地址、密钥和单价，`formats.py` 是三种对话接口的差别，`inside/sitecustomize.py` 让写死的地址也改走窗口），`trouble.py` 把报错换成人看得懂的话。
+4. `judge.py` 回答三个问题，`evidence.py` 算一次比较的证据。这两个只管判断，不管代码怎么跑。
+5. `store.py` 存跑过的结果、问过的回答、花费，和同一批题考过几次。`report.py` 写报告，`cli.py` 是命令行。
 
 ## 规则
 
-- 跑什么、何时停、结论是什么由程序决定，模型只提想法、改代码、写文字。`decision` 记录只能由人写入。
-- AI 写的代码只能经 `sandbox.py` 运行，看不到答案、打分程序和复验结果。外部智能体（计划里的 `agent`）用 `sandbox.hide` 藏起题目文件夹和 Git 历史。
-- 改了隔离环境，就要等 GitHub 上的 Linux 测试通过再合并：Mac 上测不到 bubblewrap。
-- 改动挑选或复验规则时重跑 `evaluation/explore_sim.py`，改动查看次数或停止规则时重跑 `evaluation/stopping.py`，改动按题复验的规则时重跑 `evaluation/item_sim.py` 和 `evaluation/outside.py table`。
-- `audit` 默认不把代码发给任何模型，只有用户加了 `--untangle` 才可以。
-- 新增检查项时同时补能触发和不能触发它的测试，并更新报告里的“没有检查”。
-- 评测结果全部公布，包括没赢的。`docs/index.html` 里的数据由 `evaluation/agent_loops.py table` 写入，不要手改数字。
-- `audit-demo` 分支上是真实对照里 DeepSeek 的提交，README 和自动测试都在用，不要改写。
-- 密钥、模型回复、运行记录和没有核实许可的数据不进 Git。
+- 文字一律讲人话：不用没解释过的术语，用户看不懂就等于没做。
+- AI 写的代码只能经 `sandbox.py` 运行，看不到答案和打分程序。改了隔离环境，要等 GitHub 上的 Linux 测试通过再合并：Mac 上测不到 bubblewrap。
+- 模型不参与判断。结论只由 `judge.py` 里写定的规则得出。
+- 改动 `judge.py`、`evidence.py` 时重跑 `evaluation/choices.py` 和 `evaluation/simulate.py`，并更新它们生成的说明。
+- 看着记录定下的规则，不能再拿同一批记录当验证。要验证，先把做法和判断标准提交到 Git，再跑新的。结果全部公布，包括没赢的。
+- `audit-demo`、`rag-demo` 两个分支上是 DeepSeek 写的真实提交，首页、示例和自动测试都在用，不要改写。
+- 密钥、模型的回答、运行记录和没有核实许可的数据不进 Git。
 - 不加没有用到的抽象、重试和静默兜底，失败要在发生的地方露出来。
-- 页面沿用现有样式，用户内容一律用 DOM 文字接口显示。
 
-测试：`uv run --locked --extra mcp python -m unittest discover -s tests`。推送前还要跑 `.github/workflows/test.yml` 里的五个评测脚本，它们直接用到 `view.py` 和 `lab.py`，改别处也可能弄坏。
+测试：`uv run --locked python -m unittest discover -s tests`。

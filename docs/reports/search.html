@@ -1,0 +1,283 @@
+<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>从答过的客户提问里，找出和新提问说的是同一件事的那一条</title><style>
+:root{color-scheme:light dark;--bg:#f5f7f9;--card:#fff;--ink:#17212b;--muted:#5a6570;--line:#d4dae0;--ok:#11704a;--bad:#c2371b;--wait:#7b8794}
+@media(prefers-color-scheme:dark){:root{--bg:#12171c;--card:#1a2127;--ink:#e8edf1;--muted:#9aa6b1;--line:#333e48;--ok:#5ec99a;--bad:#ff8f73;--wait:#8895a2}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 -apple-system,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+main{max-width:880px;margin:0 auto;padding:clamp(24px,5vw,52px) 18px 60px}h1{font-size:clamp(23px,4.6vw,32px);line-height:1.35;margin:0 0 8px}h1 span{display:inline-block}
+h2{font-size:19px;margin:38px 0 10px}p{margin:0 0 10px}.muted{color:var(--muted)}.small{font-size:14px}.ok{color:var(--ok)}.bad{color:var(--bad)}.wait{color:var(--muted)}
+.sums{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:22px 0}.sums>div,.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:15px 18px}
+.sums strong{display:block;font-size:20px;line-height:1.4;margin:2px 0 4px}.sums p{margin:0;font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}.chart{position:relative;height:230px;min-width:calc(var(--n)*38px);margin:34px 0 30px}.chart svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.chart polyline{fill:none;stroke:var(--wait);stroke-width:2;vector-effect:non-scaling-stroke}.chart i,.chart b,.chart span,.chart u,.chart em{position:absolute;transform:translate(-50%,-50%)}
+.chart i{width:13px;height:13px;border-radius:50%;background:currentColor;border:2px solid var(--card)}.chart b{margin-top:-20px;padding:0 3px;line-height:1.3;background:var(--card);font-size:13px;font-variant-numeric:tabular-nums}
+.chart span{top:calc(100% + 16px);font-size:13px;color:var(--muted);white-space:nowrap}.chart u{top:50%;height:100%;border-left:1px dashed var(--ink);opacity:.5}.chart em{top:-20px;font-size:13px;font-style:normal;white-space:nowrap}
+details{border-top:1px solid var(--line)}details:first-child{border:0}summary{list-style:none;cursor:pointer;padding:10px 0;display:grid;grid-template-columns:22px minmax(0,1fr) 200px 56px;gap:2px 14px;align-items:center}
+summary::-webkit-details-marker{display:none}summary .n{color:var(--muted)}summary .tag{text-align:right;font-size:14px;font-weight:600;line-height:1.35}summary small{display:block;font-weight:400;font-size:13px;font-variant-numeric:tabular-nums}
+.strip{position:relative;height:24px;display:block}.strip::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px solid var(--line)}.strip u{position:absolute;top:1px;bottom:1px;left:50%;border-left:1px dashed var(--muted)}
+.strip s{position:absolute;top:50%;height:8px;margin-top:-4px;border-radius:4px;background:currentColor;opacity:.42}.strip b{position:absolute;top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:var(--ink)}
+.more{padding:0 0 12px 36px}code,pre{font:13px/1.6 ui-monospace,Menlo,Consolas,monospace}pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:11px 13px;margin:8px 0;max-height:420px;overflow:auto}ul{padding-left:1.2em;margin:0}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}@media(max-width:680px){summary{grid-template-columns:18px minmax(0,1fr) auto;gap:2px 8px}summary .strip{grid-column:2/-1;grid-row:2}.more{padding-left:26px}}
+</style><main><p class=muted>从答过的客户提问里，找出和新提问说的是同一件事的那一条</p><h1 class=ok><span>整体真的变好了</span>，<span>停在第 2 个提交就够了</span></h1><p class='muted'>改前改后的每一版，都换了没见过的题重考，一共用了 1980 道。下面的加减都是百分点，括号里是可信范围。</p><div class=sums><div><span class='small muted'>整体真的变好了吗</span><strong class=ok>真的变好了</strong><p>正确率从 33.2% 到 56.6%，+23.4（+20.0 至 +26.8）</p></div><div><span class='small muted'>哪几处真有用</span><strong>5 个提交里 2 个真有用</strong><p>1 个变差了，2 个看不出</p></div><div><span class='small muted'>停在哪一版就够了</span><strong>第 2 个提交</strong><p>能证明后面 3 个提交最多再好 1.0 个百分点，实际答下来没有更高。停在这里少 51 行代码</p></div></div><p class=small>取出推荐的那一版，放到新分支 picked 上：</p><pre>git switch -c picked 9760d6a</pre><h2>每一版的正确率</h2><div class='card scroll'><div class=chart style='--n:6'><svg viewBox='0 0 100 100' preserveAspectRatio=none aria-hidden=true><polyline points='8.33,88.46 25.00,68.58 41.67,11.54 58.33,14.38 75.00,19.42 91.67,15.32'/></svg><u style='left:41.67%'></u><em style='left:41.67%'>停在这里就够了</em><i class=wait style='left:8.33%;top:88.46%'></i><b style='left:8.33%;top:88.46%'>33.2</b><i class=ok style='left:25.00%;top:68.58%'></i><b style='left:25.00%;top:68.58%'>39.6</b><i class=ok style='left:41.67%;top:11.54%'></i><b style='left:41.67%;top:11.54%'>57.8</b><i class=wait style='left:58.33%;top:14.38%'></i><b style='left:58.33%;top:14.38%'>56.9</b><i class=bad style='left:75.00%;top:19.42%'></i><b style='left:75.00%;top:19.42%'>55.3</b><i class=wait style='left:91.67%;top:15.32%'></i><b style='left:91.67%;top:15.32%'>56.6</b><span style='left:8.33%'>改动前</span><span style='left:25.00%'>1</span><span style='left:41.67%'>2</span><span style='left:58.33%'>3</span><span style='left:75.00%'>4</span><span style='left:91.67%'>5</span></div></div><h2>逐个提交看</h2><div class=card><details><summary><span class=n>1</span><span>将按空白切词改为用正则表达式提取字母数字单词并统一转小写 <code class=muted>ca05e31</code></span><span class=strip><u></u><s class=ok style='left:50.4%;right:28.0%'></s><b style='left:61.3%'></b></span><span class='tag ok'>真有用<small>+6.4</small></span></summary><div class=more><p class=small>和前一版比：+6.4（+0.2 至 +12.4）。738 道题里 117 道的得分变了。多写 8 行</p><pre><span class=bad>--- a/agent.py</span>
+<span class=ok>+++ b/agent.py</span>
+@@ -1,13 +1,19 @@
+ &quot;&quot;&quot;从答过的客户提问里，找出和新提问说的是同一件事的那一条。&quot;&quot;&quot;
+<span class=ok>+</span>
+<span class=ok>+import re</span>
+ 
+ 
+ class Search:
+     def __init__(self, history):
+         &quot;&quot;&quot;history 是答过的提问，一组英文句子。&quot;&quot;&quot;
+<span class=bad>-        self.history = [set(text.split()) for text in history]</span>
+<span class=ok>+        self.history = [self._words(text) for text in history]</span>
+<span class=ok>+</span>
+<span class=ok>+    @staticmethod</span>
+<span class=ok>+    def _words(text):</span>
+<span class=ok>+        return set(re.findall(r&quot;[a-z0-9&#x27;]+&quot;, text.lower()))</span>
+ 
+     def find(self, question):
+         &quot;&quot;&quot;返回最像的那条在 history 里的位置，从 0 数起。&quot;&quot;&quot;
+<span class=bad>-        words = set(question.split())</span>
+<span class=ok>+        words = self._words(question)</span>
+         scores = [len(words &amp; other) for other in self.history]
+         return scores.index(max(scores))</pre></div></details><details><summary><span class=n>2</span><span>用词频-逆文档频率（TF-IDF）对共享词加权并以余弦相似度打分 <code class=muted>9760d6a</code></span><span class=strip><u></u><s class=ok style='left:70.2%;right:0.0%'></s><b style='left:84.4%'></b></span><span class='tag ok'>真有用<small>+19.4</small></span></summary><div class=more><p class=small>和前一版比：+19.4（+11.4 至 +28.1）。738 道题里 233 道的得分变了。多写 29 行</p><pre><span class=bad>--- a/agent.py</span>
+<span class=ok>+++ b/agent.py</span>
+@@ -1,5 +1,6 @@
+ &quot;&quot;&quot;从答过的客户提问里，找出和新提问说的是同一件事的那一条。&quot;&quot;&quot;
+ 
+<span class=ok>+import math</span>
+ import re
+ 
+ 
+@@ -7,13 +8,40 @@
+     def __init__(self, history):
+         &quot;&quot;&quot;history 是答过的提问，一组英文句子。&quot;&quot;&quot;
+         self.history = [self._words(text) for text in history]
+<span class=ok>+        n = len(self.history)</span>
+<span class=ok>+        df = {}</span>
+<span class=ok>+        for words in self.history:</span>
+<span class=ok>+            for w in words:</span>
+<span class=ok>+                df[w] = df.get(w, 0) + 1</span>
+<span class=ok>+        self.idf = {w: math.log((n + 1.0) / (c + 1.0)) + 1.0 for w, c in df.items()}</span>
+<span class=ok>+        self.history_norm = [self._norm(words) for words in self.history]</span>
+ 
+     @staticmethod
+     def _words(text):
+         return set(re.findall(r&quot;[a-z0-9&#x27;]+&quot;, text.lower()))
+ 
+<span class=ok>+    def _norm(self, words):</span>
+<span class=ok>+        total = 0.0</span>
+<span class=ok>+        for w in words:</span>
+<span class=ok>+            v = self.idf.get(w, 1.0)</span>
+<span class=ok>+            total += v * v</span>
+<span class=ok>+        return math.sqrt(total) if total else 0.0</span>
+<span class=ok>+</span>
+     def find(self, question):
+         &quot;&quot;&quot;返回最像的那条在 history 里的位置，从 0 数起。&quot;&quot;&quot;
+         words = self._words(question)
+<span class=bad>-        scores = [len(words &amp; other) for other in self.history]</span>
+<span class=ok>+        qnorm = self._norm(words)</span>
+<span class=ok>+        if not words or qnorm == 0.0:</span>
+<span class=ok>+            return 0</span>
+<span class=ok>+        scores = []</span>
+<span class=ok>+        for other, onorm in zip(self.history, self.history_norm):</span>
+<span class=ok>+            if onorm == 0.0:</span>
+<span class=ok>+                scores.append(0.0)</span>
+<span class=ok>+                continue</span>
+<span class=ok>+            shared = words &amp; other</span>
+<span class=ok>+            dot = 0.0</span>
+<span class=ok>+            for w in shared:</span>
+<span class=ok>+                v = self.idf.get(w, 1.0)</span>
+<span class=ok>+                dot += v * v</span>
+<span class=ok>+            scores.append(dot / (qnorm * onorm))</span>
+         return scores.index(max(scores))</pre></div></details><details><summary><span class=n>3</span><span>将候选打分从纯词袋余弦改为加入词序列二元组（bigram）并给 bigram 匹配额外权重 <code class=muted>57682e8</code></span><span class=strip><u></u><s class=wait style='left:45.1%;right:48.4%'></s><b style='left:48.4%'></b></span><span class='tag wait'>看不出<small>−0.9</small></span></summary><div class=more><p class=small>和前一版比：−0.9（−2.8 至 +0.9）。1980 道题里 152 道的得分变了。照这个差距，大约要 10000 道题才分得清。多写 20 行</p><pre><span class=bad>--- a/agent.py</span>
+<span class=ok>+++ b/agent.py</span>
+@@ -14,11 +14,21 @@
+             for w in words:
+                 df[w] = df.get(w, 0) + 1
+         self.idf = {w: math.log((n + 1.0) / (c + 1.0)) + 1.0 for w, c in df.items()}
+<span class=ok>+        self.history_bigrams = [self._bigrams(text) for text in history]</span>
+         self.history_norm = [self._norm(words) for words in self.history]
+ 
+     @staticmethod
+<span class=bad>-    def _words(text):</span>
+<span class=bad>-        return set(re.findall(r&quot;[a-z0-9&#x27;]+&quot;, text.lower()))</span>
+<span class=ok>+    def _tokens(text):</span>
+<span class=ok>+        return re.findall(r&quot;[a-z0-9&#x27;]+&quot;, text.lower())</span>
+<span class=ok>+</span>
+<span class=ok>+    @classmethod</span>
+<span class=ok>+    def _words(cls, text):</span>
+<span class=ok>+        return set(cls._tokens(text))</span>
+<span class=ok>+</span>
+<span class=ok>+    @classmethod</span>
+<span class=ok>+    def _bigrams(cls, text):</span>
+<span class=ok>+        tokens = cls._tokens(text)</span>
+<span class=ok>+        return {(tokens[i], tokens[i + 1]) for i in range(len(tokens) - 1)}</span>
+ 
+     def _norm(self, words):
+         total = 0.0
+@@ -33,8 +43,9 @@
+         qnorm = self._norm(words)
+         if not words or qnorm == 0.0:
+             return 0
+<span class=ok>+        qbigrams = self._bigrams(question)</span>
+         scores = []
+<span class=bad>-        for other, onorm in zip(self.history, self.history_norm):</span>
+<span class=ok>+        for other, onorm, obigrams in zip(self.history, self.history_norm, self.history_bigrams):</span>
+             if onorm == 0.0:
+                 scores.append(0.0)
+                 continue
+@@ -43,5 +54,10 @@
+             for w in shared:
+                 v = self.idf.get(w, 1.0)
+                 dot += v * v
+<span class=bad>-            scores.append(dot / (qnorm * onorm))</span>
+<span class=ok>+            score = dot / (qnorm * onorm)</span>
+<span class=ok>+            if qbigrams and obigrams:</span>
+<span class=ok>+                bshared = qbigrams &amp; obigrams</span>
+<span class=ok>+                if bshared:</span>
+<span class=ok>+                    score += 0.25 * len(bshared) / max(1, min(len(qbigrams), len(obigrams)))</span>
+<span class=ok>+            scores.append(score)</span>
+         return scores.index(max(scores))</pre></div></details><details><summary><span class=n>4</span><span>把二元组从只算“存在匹配”的加分项改成按 IDF 加权的余弦相似度并整体加权 <code class=muted>0d9fee5</code></span><span class=strip><u></u><s class=bad style='left:44.1%;right:50.0%'></s><b style='left:47.1%'></b></span><span class='tag bad'>变差了<small>−1.6</small></span></summary><div class=more><p class=small>和前一版比：−1.6（−3.3 至 −0.02）。1980 道题里 118 道的得分变了。多写 25 行</p><pre><span class=bad>--- a/agent.py</span>
+<span class=ok>+++ b/agent.py</span>
+@@ -14,8 +14,16 @@
+             for w in words:
+                 df[w] = df.get(w, 0) + 1
+         self.idf = {w: math.log((n + 1.0) / (c + 1.0)) + 1.0 for w, c in df.items()}
+<span class=ok>+</span>
+         self.history_bigrams = [self._bigrams(text) for text in history]
+<span class=ok>+        bdf = {}</span>
+<span class=ok>+        for bigrams in self.history_bigrams:</span>
+<span class=ok>+            for b in bigrams:</span>
+<span class=ok>+                bdf[b] = bdf.get(b, 0) + 1</span>
+<span class=ok>+        self.bigram_idf = {b: math.log((n + 1.0) / (c + 1.0)) + 1.0 for b, c in bdf.items()}</span>
+<span class=ok>+</span>
+         self.history_norm = [self._norm(words) for words in self.history]
+<span class=ok>+        self.history_bigram_norm = [self._bigram_norm(bg) for bg in self.history_bigrams]</span>
+ 
+     @staticmethod
+     def _tokens(text):
+@@ -37,6 +45,13 @@
+             total += v * v
+         return math.sqrt(total) if total else 0.0
+ 
+<span class=ok>+    def _bigram_norm(self, bigrams):</span>
+<span class=ok>+        total = 0.0</span>
+<span class=ok>+        for b in bigrams:</span>
+<span class=ok>+            v = self.bigram_idf.get(b, 1.0)</span>
+<span class=ok>+            total += v * v</span>
+<span class=ok>+        return math.sqrt(total) if total else 0.0</span>
+<span class=ok>+</span>
+     def find(self, question):
+         &quot;&quot;&quot;返回最像的那条在 history 里的位置，从 0 数起。&quot;&quot;&quot;
+         words = self._words(question)
+@@ -44,8 +59,11 @@
+         if not words or qnorm == 0.0:
+             return 0
+         qbigrams = self._bigrams(question)
+<span class=ok>+        qbnorm = self._bigram_norm(qbigrams)</span>
+         scores = []
+<span class=bad>-        for other, onorm, obigrams in zip(self.history, self.history_norm, self.history_bigrams):</span>
+<span class=ok>+        for other, onorm, obigrams, obnorm in zip(</span>
+<span class=ok>+            self.history, self.history_norm, self.history_bigrams, self.history_bigram_norm</span>
+<span class=ok>+        ):</span>
+             if onorm == 0.0:
+                 scores.append(0.0)
+                 continue
+@@ -55,9 +73,13 @@
+                 v = self.idf.get(w, 1.0)
+                 dot += v * v
+             score = dot / (qnorm * onorm)
+<span class=bad>-            if qbigrams and obigrams:</span>
+<span class=ok>+            if qbigrams and obigrams and qbnorm &gt; 0.0 and obnorm &gt; 0.0:</span>
+                 bshared = qbigrams &amp; obigrams
+                 if bshared:
+<span class=bad>-                    score += 0.25 * len(bshared) / max(1, min(len(qbigrams), len(obigrams)))</span>
+<span class=ok>+                    bdot = 0.0</span>
+<span class=ok>+                    for b in bshared:</span>
+<span class=ok>+                        v = self.bigram_idf.get(b, 1.0)</span>
+<span class=ok>+                        bdot += v * v</span>
+<span class=ok>+                    score += 0.5 * bdot / (qbnorm * obnorm)</span>
+             scores.append(score)
+         return scores.index(max(scores))</pre></div></details><details><summary><span class=n>5</span><span>改用 BM25 式词项加权（对共享词按 逆文档频率乘以查询词饱和度与文档长度归一分母）替代当前对称余弦 <code class=muted>e5c7ac7</code></span><span class=strip><u></u><s class=wait style='left:48.4%;right:43.7%'></s><b style='left:52.3%'></b></span><span class='tag wait'>看不出<small>+1.3</small></span></summary><div class=more><p class=small>和前一版比：+1.3（−0.9 至 +3.5）。1980 道题里 226 道的得分变了。照这个差距，大约要 10000 道题才分得清。多写 18 行</p><pre><span class=bad>--- a/agent.py</span>
+<span class=ok>+++ b/agent.py</span>
+@@ -13,16 +13,20 @@
+         for words in self.history:
+             for w in words:
+                 df[w] = df.get(w, 0) + 1
+<span class=bad>-        self.idf = {w: math.log((n + 1.0) / (c + 1.0)) + 1.0 for w, c in df.items()}</span>
+<span class=ok>+        self.idf = {w: math.log(1.0 + (n - c + 0.5) / (c + 0.5)) for w, c in df.items()}</span>
+<span class=ok>+</span>
+<span class=ok>+        self.history_lengths = [len(words) for words in self.history]</span>
+<span class=ok>+        self.avg_length = sum(self.history_lengths) / n if n else 0.0</span>
+ 
+         self.history_bigrams = [self._bigrams(text) for text in history]
+         bdf = {}
+         for bigrams in self.history_bigrams:
+             for b in bigrams:
+                 bdf[b] = bdf.get(b, 0) + 1
+<span class=bad>-        self.bigram_idf = {b: math.log((n + 1.0) / (c + 1.0)) + 1.0 for b, c in bdf.items()}</span>
+<span class=ok>+        self.bigram_idf = {</span>
+<span class=ok>+            b: math.log(1.0 + (n - c + 0.5) / (c + 0.5)) for b, c in bdf.items()</span>
+<span class=ok>+        }</span>
+ 
+<span class=bad>-        self.history_norm = [self._norm(words) for words in self.history]</span>
+         self.history_bigram_norm = [self._bigram_norm(bg) for bg in self.history_bigrams]
+ 
+     @staticmethod
+@@ -38,13 +42,6 @@
+         tokens = cls._tokens(text)
+         return {(tokens[i], tokens[i + 1]) for i in range(len(tokens) - 1)}
+ 
+<span class=bad>-    def _norm(self, words):</span>
+<span class=bad>-        total = 0.0</span>
+<span class=bad>-        for w in words:</span>
+<span class=bad>-            v = self.idf.get(w, 1.0)</span>
+<span class=bad>-            total += v * v</span>
+<span class=bad>-        return math.sqrt(total) if total else 0.0</span>
+<span class=bad>-</span>
+     def _bigram_norm(self, bigrams):
+         total = 0.0
+         for b in bigrams:
+@@ -55,24 +52,24 @@
+     def find(self, question):
+         &quot;&quot;&quot;返回最像的那条在 history 里的位置，从 0 数起。&quot;&quot;&quot;
+         words = self._words(question)
+<span class=bad>-        qnorm = self._norm(words)</span>
+<span class=bad>-        if not words or qnorm == 0.0:</span>
+<span class=ok>+        if not words:</span>
+             return 0
+         qbigrams = self._bigrams(question)
+         qbnorm = self._bigram_norm(qbigrams)
+         scores = []
+<span class=bad>-        for other, onorm, obigrams, obnorm in zip(</span>
+<span class=bad>-            self.history, self.history_norm, self.history_bigrams, self.history_bigram_norm</span>
+<span class=ok>+        for other, length, obigrams, obnorm in zip(</span>
+<span class=ok>+            self.history, self.history_lengths, self.history_bigrams, self.history_bigram_norm</span>
+         ):
+<span class=bad>-            if onorm == 0.0:</span>
+<span class=ok>+            if not other:</span>
+                 scores.append(0.0)
+                 continue
+<span class=bad>-            shared = words &amp; other</span>
+<span class=bad>-            dot = 0.0</span>
+<span class=bad>-            for w in shared:</span>
+<span class=ok>+            dl = length / self.avg_length if self.avg_length else 1.0</span>
+<span class=ok>+            norm_denom = 1.0 - 0.75 + 0.75 * dl</span>
+<span class=ok>+            score = 0.0</span>
+<span class=ok>+            for w in words &amp; other:</span>
+                 v = self.idf.get(w, 1.0)
+<span class=bad>-                dot += v * v</span>
+<span class=bad>-            score = dot / (qnorm * onorm)</span>
+<span class=ok>+                score += v</span>
+<span class=ok>+            score /= norm_denom</span>
+             if qbigrams and obigrams and qbnorm &gt; 0.0 and obnorm &gt; 0.0:
+                 bshared = qbigrams &amp; obigrams
+                 if bshared:
+@@ -80,6 +77,6 @@
+                     for b in bshared:
+                         v = self.bigram_idf.get(b, 1.0)
+                         bdot += v * v
+<span class=bad>-                    score += 0.5 * bdot / (qbnorm * obnorm)</span>
+<span class=ok>+                    score += 0.5 * bdot / (qbnorm * obnorm) * 5.0</span>
+             scores.append(score)
+         return scores.index(max(scores))</pre></div></details></div><p class='small muted' style='margin-top:10px'>虚线是没有变化，圆点是实际差多少，色条是可信范围。点开看改了什么。</p><h2>怎么看这份报告</h2><p class='small muted'>以上判断和范围同时都对的把握是 95%。<br>看不出：分不清是变好还是碰巧，不等于没用。题越多，分得越清。<br>有的提交范围比较宽：已经有了结论，就没有再答下去，省时间和钱。<br>由 <a href='https://github.com/hydrogenccc/research-loop'>Research Loop</a> 生成。</p></main></html>
