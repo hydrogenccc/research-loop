@@ -1,28 +1,26 @@
-# 示例：改进一个会问大模型的客服智能体
+# 示例：会问大模型的客服智能体
 
-`agent.py` 问大模型，判断客户的一句话属于 77 种意图里的哪一种。起点是最简单的写法，让 DeepSeek 提 4 个想法来改进它，再逐个复验。
+客户发来一句话，`agent.py` 问大模型：这句话属于 77 种意图里的哪一种？最初的写法只把 77 个名字列给模型。DeepSeek 改了一处：再挑 8 条最像的、带答案的提问放进去做参考。它在 100 道题上自己试过，说涨了 5 分。提交在 `agent-demo` 分支上。
 
-在仓库文件夹里运行，约一分钟，花不到 1 元：
+要一个 [DeepSeek 的密钥](https://platform.deepseek.com)，约一分钟，花五毛多钱。在仓库文件夹里运行：
 
 ```bash
-cp .env.example .env                       # 填上模型名（比如 deepseek-flash）和密钥
-export RESEARCH_MODEL_ENV="$PWD/.env"
-uv run --locked research-loop explore examples/agent_demo/plan.json
+export DEEPSEEK_API_KEY=你的密钥
+uv run --locked research-loop audit examples/agent_demo/plan.json origin/main..origin/agent-demo
 ```
 
-- `questions.csv`：题目表，能用的有 596 道。100 道用来找改进，其余封存，只用来复验。
-- `examples.csv`：另外 385 条带答案的提问，智能体可以拿去当参考。
-- `plan.json`：允许改什么、问哪个模型、最多花多少钱。
+不想把密钥留在命令记录里，就把 `.env.example` 复制成 `.env` 填好，再 `export RESEARCH_MODEL_ENV="$PWD/.env"`。
 
 ## 跑出来是什么样
 
-2026-12-28 跑的一次。想法是模型现想的，每次都不一样。
+整体真的变好了：正确率从 71.0% 到 81.6%，+10.6（+7.2 至 +14.5）。每道题的费用是原来的 1.2 倍。
 
-| 留下的改动 | 开发题 | 没见过的题（区间） | 每题费用 |
-|---|---|---|---|
-| 挑 6 条最像的示例放进提示词 | +8 | 真有用：+11.6（+0.9 至 +20.0） | 和原来差不多 |
-| 示例从 6 条加到 12 条 | +1 | 看不出：0.0（−6.6 至 +6.6） | 变成 1.4 倍 |
+模型每次的回答会有一点不同，所以你跑出来的数字不会一模一样。
 
-单位是百分点。另外两个想法没有涨，没留下。精简版只留第 1 个改动，换 124 道新题再验，比原来高 7.3 个百分点（+0.3 至 +16.0）。智能体答题按高峰价算花了 0.79 元。
+## 里面有什么
+
+- `questions.csv`：500 道题，DeepSeek 改代码时都没见过。
+- `examples.csv`：另外 385 条带答案的提问，智能体可以拿去当参考。
+- `plan.json`：允许改什么、问哪个模型、单价多少、最多花多少钱。
 
 数据来自 [Banking77](https://github.com/PolyAI-LDN/task-specific-datasets)，作者 PolyAI，许可证 CC BY 4.0。

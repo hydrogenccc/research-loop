@@ -1,4 +1,4 @@
-"""逐题调用要改的函数。在隔离环境里运行，所以只用标准库；由 table.prepare 复制到题目文件夹，AI 改不了。"""
+"""逐题调用被检查的函数。在隔离环境里运行，所以只用标准库；由 table.prepare 复制到题目文件夹，AI 改不了。"""
 
 import importlib
 import inspect
@@ -19,7 +19,15 @@ def ask(prompt, **options):
     if "OPENAI_MODEL" not in os.environ:
         raise RuntimeError("计划里没有写 model，不能用 ask")
     messages = prompt if isinstance(prompt, list) else [{"role": "user", "content": prompt}]
-    return _post("/chat/completions", {"model": os.environ["OPENAI_MODEL"], "messages": messages, "temperature": 0, **options})["choices"][0]["message"]["content"]
+    path, body = os.environ["RESEARCH_LOOP_TALK"], {"model": os.environ["OPENAI_MODEL"], "temperature": 0, **options}
+    if path == "/messages":  # 这种接口把系统提示单独放，还一定要写最多答多长
+        system = "\n\n".join(one["content"] for one in messages if one["role"] == "system")
+        body = {"max_tokens": 4096} | body | {"messages": [one for one in messages if one["role"] != "system"]} | ({"system": system} if system else {})
+        return "".join(block.get("text", "") for block in _post(path, body)["content"])
+    if path == "/responses":
+        output = _post(path, body | {"input": messages})["output"]
+        return "".join(part.get("text", "") for item in output if item["type"] == "message" for part in item["content"])
+    return _post(path, body | {"messages": messages})["choices"][0]["message"]["content"]
 
 
 def embed(texts):
@@ -76,7 +84,7 @@ class Settle:
         return asyncio.run_coroutine_threadsafe(wait(), self.loop).result()
 
 
-def main(input_dir, output_dir, call, _seed):
+def main(input_dir, output_dir, call, threads):
     module, _, name = call.rpartition(".")
     here = Path.cwd()
     beside = here.joinpath(*module.split(".")[:-1])  # 入口所在的文件夹。不是包的话，里面的文件会直接互相引用
@@ -92,8 +100,9 @@ def main(input_dir, output_dir, call, _seed):
             return {"error": f"{type(error).__name__}: {error}"[:300]}
 
     rows = json.loads(Path(input_dir, "questions.json").read_text(encoding="utf-8"))
-    with ThreadPoolExecutor(12 if "OPENAI_API_KEY" in os.environ else 1) as pool:
-        replies = list(pool.map(one, rows))
+    replies = [one(row) for row in rows[:1]]  # 很多程序第一次用到才建索引。先单独答一道，免得十几个线程同时去建
+    with ThreadPoolExecutor(int(threads)) as pool:
+        replies += pool.map(one, rows[1:])
     if all("error" in reply for reply in replies):
         sys.exit(f"每道题都出错，比如 {replies[0]['error']}")
     Path(output_dir, "answers.json").write_text(json.dumps(replies, ensure_ascii=False, default=str), encoding="utf-8")

@@ -1,1 +1,5 @@
-"""Research Loop application."""
+"""AI 改了你的智能体以后，换没见过的题重考，说清每处改动有没有用。"""
+
+
+class AuditError(ValueError):
+    """要用户处理的问题。里面的话原样给用户看。"""

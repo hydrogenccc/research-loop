@@ -2,11 +2,8 @@ import math
 import random
 import unittest
 from collections import Counter
-from types import SimpleNamespace
 
 from research_loop.evidence import EARLY, bounds, hopeless, last_look
-from research_loop.lab import BETTER, UNSURE
-from research_loop.prove import watch
 
 
 class EvidenceTest(unittest.TestCase):
@@ -94,41 +91,6 @@ class EvidenceTest(unittest.TestCase):
         self.assertFalse(hopeless([1] * 24 + [-1] * 14 + [0] * 202, 0.01, 480))
         self.assertTrue(hopeless([.5] * 20 + [-.5] * 20 + [0] * 200, 0.01, 480))
         self.assertFalse(hopeless([1] * 14 + [-1] * 24 + [0] * 202, 0.01, 480))  # 快要证实变差了，也值得做完
-
-
-class WatchTest(unittest.TestCase):
-    """每批 40 道题，最多 12 批。steps 写明每一步在每批里让几道题变对、几道题变错。"""
-
-    def watch(self, steps, pairs):
-        self.asked = Counter()
-
-        def values(versions, split, batches):
-            rows = []
-            for version in versions:
-                right = {i: int(i < 20) for i in range(40)}
-                for step in steps[:version]:
-                    up, down = step(batches[0])
-                    for i in [i for i in right if not right[i]][:up] + [i for i in right if right[i]][:down]:
-                        right[i] = 1 - right[i]
-                self.asked[version] += 40
-                rows.append([{"items": right}])
-            return None, rows
-        lab = SimpleNamespace(plan={"lower_is_better": False}, values=values)
-        return watch(lab, list(range(len(steps) + 1)), pairs, range(12))
-
-    def test_stops_when_there_is_no_hope(self):
-        found = self.watch([lambda batch: (1, 1)], {"all": (0, 1)})
-        self.assertEqual(found["all"]["verdict"], UNSURE)
-        self.assertLess(self.asked[1], 480)
-
-    def test_answers_paid_for_by_other_comparisons_can_change_an_early_no(self):
-        late = lambda batch: (1, 1) if batch < 8 else (6, 0)  # 前 8 批看不出，后来才显出差别
-        steady = lambda batch: (3, 1)  # 一直要做到最后才能下结论
-        alone = self.watch([late], {"1": (0, 1)})
-        self.assertEqual((alone["1"]["verdict"], self.asked[1] < 480), (UNSURE, True))
-        found = self.watch([late, steady], {"all": (0, 2), "1": (0, 1), "2": (1, 2)})
-        self.assertEqual({k: v["verdict"] for k, v in found.items()}, {"all": BETTER, "1": BETTER, "2": BETTER})
-        self.assertEqual(found["2"]["looks"][-1]["items"], 480)
 
 
 if __name__ == "__main__":

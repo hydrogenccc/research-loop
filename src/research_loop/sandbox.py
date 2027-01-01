@@ -19,6 +19,7 @@ from tempfile import TemporaryDirectory, gettempdir
 from research_loop.gate import RELAY
 
 TOOL = "/usr/bin/sandbox-exec"
+RUNNING = set()  # 正在跑的进程，用户按 Ctrl+C 时靠它马上停下
 INSIDE = Path(__file__).with_name("inside")  # 隔离环境里的 Python 启动时要先运行的文件
 # 用户文件和别的临时文件都在这些位置下面，先全部禁读，再逐个放行。
 PRIVATE = ("/Users", "/Volumes", "/private/tmp", "/private/var/folders", "/private/var/tmp", "/private/etc/ssh")
@@ -98,17 +99,6 @@ def profile(readable, writable, port=None):
         "(deny appleevent-send)", "(deny job-creation)"))
 
 
-def hide(command, paths):
-    """外部智能体要联网、要用自己的配置，不能像它写的代码那样关起来；只把 paths 藏好，不让它看到题目和答案。"""
-    if sys.platform == "darwin":
-        return [TOOL, "-p", f"(version 1)(allow default)(deny file-read* file-write* {' '.join(map(_quote, paths))})", *command]
-    # 换掉 /proc，免得从别的进程那里绕回原来的文件夹。
-    out = [shutil.which("bwrap"), "--dev-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "--die-with-parent"]
-    for path in map(Path, paths):
-        out += ["--tmpfs", str(path)] if path.is_dir() else ["--ro-bind", "/dev/null", str(path)]
-    return [*out, *command]
-
-
 def libraries():
     """不在 Python 环境自己文件夹里的第三方库，比如 uv run --with 临时加的。不放行，代码就会说没有装。"""
     homes = [Path(place).resolve() for place in (sys.prefix, sys.base_prefix)]
@@ -148,19 +138,31 @@ def run(command, cwd, timeout, readable=(), writable=(), isolated=True, gate=Non
     started = time.monotonic()
     process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True)
+    RUNNING.add(process)
     try:
         out, err = process.communicate(timeout=timeout)
         code = process.returncode
     except subprocess.TimeoutExpired:
         code = None
     finally:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)  # 主进程退出后也清掉它留下的子进程
-        except (ProcessLookupError, PermissionError):
-            pass
+        RUNNING.discard(process)
+        _kill(process)  # 主进程退出后也清掉它留下的子进程
     if code is None:
         out, err = process.communicate()
     return code, out, err, round(time.monotonic() - started, 3)
+
+
+def stop_all():
+    """结束所有正在跑的。"""
+    for process in list(RUNNING):
+        _kill(process)
+
+
+def _kill(process):
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
 
 
 def copy_files(source, target, names):

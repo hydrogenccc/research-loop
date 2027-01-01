@@ -1,15 +1,15 @@
-"""从 Git 里取出每个提交的代码，比较两版、去掉其中一步。只读，不会改动用户的仓库。"""
+"""从 Git 里取出每个提交的代码，比较两版。只读，不会改动用户的仓库。"""
 
 from __future__ import annotations
 
 import difflib
 import re
 import subprocess
+from functools import partial
 from pathlib import Path, PurePosixPath
-from tempfile import TemporaryDirectory
 
+from research_loop import AuditError
 from research_loop.source import follow, mentioned
-from research_loop.study import StudyError
 
 
 def here(folder, name):
@@ -20,22 +20,23 @@ def here(folder, name):
     try:
         return path.read_text(encoding="utf-8")
     except UnicodeDecodeError as error:
-        raise StudyError(f"{name} 不是 UTF-8 编码的文本文件") from error
+        raise AuditError(f"{name} 不是 UTF-8 编码的文本文件") from error
 
 
 class History:
     """一串提交里，每一版有哪些文件、内容是什么。文件名都相对于计划所在的文件夹。"""
 
     def __init__(self, folder, span):
-        self.folder, self.texts = folder, {}
+        self.folder, self.texts = str(folder), {}
         first, _, last = span.partition("..")
         if not first or span.startswith("-") or last.startswith((".", "-")):
-            raise StudyError("提交范围要写成 起点..终点，例如 main..HEAD。起点是改动之前的那个提交")
-        self.last = last or "HEAD"
+            raise AuditError("提交范围要写成 起点..终点，例如 main..HEAD。起点是改动之前的那个提交")
+        self.root = Path(self.git("rev-parse", "--show-toplevel").strip())
+        self.last = self.git("rev-parse", "--verify", "--short=12", f"{last or 'HEAD'}^{{commit}}").strip()
         # 起点取两边分叉的地方：分叉以后主分支自己的改动，不该算到这些提交头上。
-        base = subprocess.run(["git", "-C", folder, "merge-base", first, self.last], capture_output=True, text=True).stdout
+        base = subprocess.run(["git", "-C", self.folder, "merge-base", first, self.last], capture_output=True, text=True).stdout
         self.first = base[:12] or first
-        self.start, between = self.tree(self.first), f"{self.first}..{self.last}"
+        self.start, self.end, between = self.tree(self.first), self.tree(self.last), f"{self.first}..{self.last}"
         self.touched = set(self.git("log", "--first-parent", "-m", "--name-only", "--relative", "-z", "--format=", between).split("\0")) - {""}
         log = self.git("log", "--reverse", "--first-parent", "--format=%h%x00%s", between)
         self.commits = [line.split("\0") for line in log.split("\n") if line]
@@ -43,7 +44,7 @@ class History:
     def git(self, *args):
         done = subprocess.run(["git", "-C", self.folder, *args], capture_output=True)
         if done.returncode:
-            raise StudyError(f"Git 出错：{done.stderr.decode(errors='replace').strip()[-300:]}")
+            raise AuditError(f"Git 出错：{done.stderr.decode(errors='replace').strip()[-300:]}")
         return done.stdout.decode(errors="replace")
 
     def tree(self, commit):
@@ -51,12 +52,14 @@ class History:
         lines = [line.partition("\t") for line in self.git("ls-tree", "-r", "-z", commit).split("\0") if line.startswith("100")]
         return {name: about.split()[2] for about, _, name in lines}
 
+    def data(self, blob):
+        return subprocess.run(["git", "-C", self.folder, "cat-file", "blob", blob], capture_output=True, check=True).stdout
+
     def text(self, blob):
         """不是文本文件时返回 None。"""
         if blob not in self.texts:
-            data = subprocess.run(["git", "-C", self.folder, "cat-file", "blob", blob], capture_output=True, check=True).stdout
             try:
-                self.texts[blob] = data.decode()
+                self.texts[blob] = self.data(blob).decode()
             except UnicodeDecodeError:
                 self.texts[blob] = None
         return self.texts[blob]
@@ -69,39 +72,69 @@ class History:
         """读这一版里的文件。哪个提交里都没有的，每一版都用文件夹里现在的。"""
         return lambda name: self.text(tree[name]) if name in tree else here(self.folder, name) if self.only_here(name) else None
 
+    def rewritten(self, names):
+        """这些文件里，被这串提交改过、而文件夹里放着的又不是改动之前那一版的。"""
+        return [name for name in names if name in self.touched and name in self.start
+                and Path(self.folder, name).is_file() and Path(self.folder, name).read_bytes() != self.data(self.start[name])]
 
-def read_commits(plan, span):
-    """取出 span（如 main..agent）里改过代码的提交，返回 (起点的文件, 每个提交)。提交的 files 只写这一步改了的，见 apply。
+
+def check_exam(plan, history):
+    """考卷要用改动之前的，不然等于让考生自己改卷子。返回要提醒用户的话。
+
+    出题、打分的程序一律用文件夹里现在的。所以这些提交要是改过它，文件夹里又正好是改过的那一版，就停下来。
+    原来就有的打分程序，现在会引用到提交里新加的模块，也算改过：放一个 csv.py，就能冒充标准库的那个。
+    GitHub 上检查 PR 时，文件夹里是主分支的那一版，改了也不算数，只提醒一声。
+    """
+    names, read = [plan.file, *plan.exam], partial(here, plan.folder)
+    added = [name for name in names if name in history.touched and name not in history.start]
+    used = follow([name for name in plan.exam if name.endswith(".py") and name in history.start], read)
+    if bad := history.rewritten(names) + [name for name in added if name in used]:
+        raise AuditError(f"这些提交动过 {some(bad)}，它负责出题或打分，你的文件夹里放着的正是动过的那一版。这样等于让考生自己改卷子。"
+                         f"请先回到改动之前，再跑一次：\n  git -C {plan.folder} switch --detach {history.first}\n"
+                         f"  research-loop audit {plan.folder / plan.file} {history.first}..{history.last}")
+    said = []
+    if changed := [name for name in names if name in history.touched and name in history.start]:
+        said.append(f"注意：这些提交还改了 {some(changed)}。它负责出题或打分，改了也不算数，用的是改动之前的。")
+    if added:
+        said.append(f"注意：{some(added)} 是这些提交里新加的，它负责出题或打分。请确认是你自己写的，不是 AI 顺手加的。")
+    if data := [name for name in _named(history.touched - set(names), {name: read(name) for name in plan.exam if name.endswith(".py")})
+                if not _under(name, plan.editable)]:
+        said.append(f"注意：出题或打分的程序里提到了 {some(data)}，这些提交改过它。它要是题目或答案，请先换回改动之前的。")
+    table = [name for name in plan.sealed if not name.endswith(".py") and name in history.end]
+    if table:
+        said.append(f"注意：{some(table)} 也在仓库里，写这些提交的 AI 可能见过答案。最好换一张它没见过的表。")
+    return said
+
+
+def read_commits(plan, history):
+    """取出改过代码的提交，返回 (改动之前的文件, 每个提交)。提交的 files 只写这一步改了的，见 apply。
 
     算进来的文件：editable 里写的、代码引用到的本地模块、提交改过而代码里又提到的（比如提示词）。提交里新建和删掉的都算。
-    出题、打分的程序和 readable 一律用文件夹里现在的，所以提交里改了打分程序也没有用。
     """
-    history, locked, editable = History(plan["folder"], span), plan["locked"].keys(), plan["editable"]
+    sealed, editable = set(plan.sealed), plan.editable
 
     def needed(tree):
         read = history.reader(tree)
         own = [name for name in (*tree, *editable) if _under(name, editable)]
-        found = follow([*own, *plan["entry"], *plan["readable"]],
-                       lambda name: here(plan["folder"], name) if name in plan["readable"] else None if name in locked else read(name))
-        said = mentioned(found)
-        return found.keys() | {name for name in history.touched & tree.keys()
-                               if not name.endswith(".py") and said & {*PurePosixPath(name).parts}}
+        found = follow([*own, *plan.entry, *plan.given],
+                       lambda name: here(plan.folder, name) if name in plan.given else None if name in sealed else read(name))
+        return found.keys() | _named(history.touched & tree.keys(), found)
 
     # 先汇总所有版本用到的文件，再逐版取内容：某一版不再引用一个文件，不等于把它删了
-    names = sorted(set().union(needed(history.start), *(needed(history.tree(name)) for name, _ in history.commits)) - locked)
+    names = sorted(set().union(needed(history.start), *(needed(history.tree(name)) for name, _ in history.commits)) - sealed - plan.given.keys())
 
     def files(tree):
         read = history.reader(tree)
         out = {name: read(name) for name in names}
-        if broken := [name for name in tree if _under(name, editable) and name not in locked and out[name] is None]:
-            raise StudyError(f"{broken[0]} 不是文本文件，不能放在 editable 里")
+        if broken := [name for name in tree if _under(name, editable) and name not in sealed and out.get(name) is None]:
+            raise AuditError(f"{broken[0]} 不是文本文件，不能放在 editable 里")
         return {name: text for name, text in out.items() if text is not None}
 
     before = original = files(history.start)
-    if not history.start.keys() & original.keys() or not all(name in original or name in locked for name in plan["entry"]):
-        raise StudyError(f"{history.first} 里没有 {'、'.join(editable)}。起点要选改动之前、能运行的那个提交")
+    if not history.start.keys() & original.keys() or not all(name in original or name in sealed or name in plan.given for name in plan.entry):
+        raise AuditError(f"{history.first} 里没有 {'、'.join(editable)}。起点要选改动之前、能运行的那个提交")
     if missing := [place for place in editable if not any(_under(name, [place]) for name in names)]:
-        raise StudyError(f"找不到 {'、'.join(missing)}，你的文件夹和这些提交里都没有")
+        raise AuditError(f"找不到 {'、'.join(missing)}，你的文件夹和这些提交里都没有")
     commits = []
     for name, title in history.commits:
         after = files(history.tree(name))
@@ -109,7 +142,7 @@ def read_commits(plan, span):
             commits.append({"id": name, "title": title[:300], "files": change})
         before = after
     if not commits:
-        raise StudyError(f"{span} 里没有提交改过 {_some(original)}")
+        raise AuditError(f"{history.first}..{history.last} 里没有提交改过 {some(original)}")
     return original, commits
 
 
@@ -118,30 +151,30 @@ def apply(files, change):
     return {name: text for name, text in (files | change).items() if text is not None}
 
 
-def describe(plan, span, original, commits):
+def describe(plan, history, original, commits):
     """开始前告诉用户：哪些文件算进来了，哪些没有。"""
-    history, names, locked = History(plan["folder"], span), set(original).union(*(c["files"] for c in commits)), plan["locked"].keys()
-    end, said = history.tree(history.last), []
-    changed = {name for name in history.touched if history.start.get(name) != end.get(name)}
-    if fixed := changed & set(plan["readable"]):
-        said.append(f"注意：这些提交还改了 {_some(fixed)}。它写在 readable 里，所以每一版都用你文件夹里现在的。想把它的改动也算进来，就从 readable 里去掉。")
-    if fixed := changed & locked - set(plan["readable"]):
-        said.append(f"注意：这些提交还改了 {_some(fixed)}。它负责出题或打分，一律用你文件夹里现在的，不算进来。")
-    if others := changed - names - locked:
-        said.append(f"注意：这些提交还改了 {_some(others)}，代码里没有提到，没有算进来。其实要用到的话，写进 editable 再跑一次。")
+    names, said = set(original).union(*(c["files"] for c in commits)), []
+    changed = {name for name in history.touched if history.start.get(name) != history.end.get(name)}
+    if fixed := changed & plan.given.keys():
+        said.append(f"注意：这些提交还改了 {some(fixed)}。它写在 readable 里，所以每一版都用你文件夹里现在的。想把它的改动也算进来，就从 readable 里去掉。")
+    if others := changed - names - plan.exam.keys() - plan.given.keys() - {plan.file}:
+        said.append(f"注意：这些提交还改了 {some(others)}，代码里没有提到，没有算进来。其实要用到的话，写进 editable 再跑一次。")
     if mine := {name for name in names if history.only_here(name)}:
-        said.append(f"{_some(mine)} 不在这些提交里，每一版都用你文件夹里现在的。")
-    if plan["questions"] and subprocess.run(["git", "-C", plan["folder"], "cat-file", "-e", f"{history.last}:./{plan['questions']}"],
-                                            capture_output=True).returncode == 0:
-        said.append(f"注意：{plan['questions']} 也在仓库里，写这些提交的 AI 可能见过答案。最好换一张它没见过的表。")
-    return [*said, f"逐个复验 {len(commits)} 个提交，算进来的文件：{_some(names)}。你的仓库不会被改动。"]
+        said.append(f"{some(mine)} 不在这些提交里，每一版都用你文件夹里现在的。")
+    return [*said, f"要重考 {len(commits)} 个提交，算进来的文件：{some(names)}。你的仓库不会被改动。"]
+
+
+def _named(names, files):
+    """names 里的文件，有哪些在代码里提到过，比如提示词。Python 文件看引用就知道，不算在内。"""
+    said = mentioned(files)
+    return {name for name in names if not name.endswith(".py") and said & {*PurePosixPath(name).parts}}
 
 
 def _under(name, places):
     return any(name == place or name.startswith(place + "/") for place in places)
 
 
-def _some(names):
+def some(names):
     return "、".join(sorted(names)[:5]) + (f" 等 {len(names)} 个文件" if len(names) > 5 else "")
 
 
@@ -159,30 +192,6 @@ def diff_text(old, new):
     return "".join(out)
 
 
-def undo(files, new, old):
-    """从 files 里去掉 old 到 new 的这一步。和后面的改动缠在一起、去不干净时返回 None。"""
-    out = dict(files)
-    with TemporaryDirectory() as directory:
-        paths = [Path(directory, name) for name in ("now", "new", "old")]
-        for name in new.keys() | old.keys():
-            versions = files.get(name), new.get(name), old.get(name)
-            if versions[1] == versions[2]:
-                continue
-            if None in versions:  # 这一步新建或删掉了整个文件：后来没再动过，才能直接还原
-                if versions[0] != versions[1]:
-                    return None
-                out.pop(name, None)
-                out |= {name: old[name]} if name in old else {}
-                continue
-            for path, text in zip(paths, versions):
-                path.write_text(text, encoding="utf-8")
-            done = subprocess.run(["git", "merge-file", "-p", *paths], capture_output=True, text=True)
-            if done.returncode:
-                return None
-            out[name] = done.stdout
-            if name.endswith(".py"):
-                try:
-                    compile(out[name], name, "exec")
-                except SyntaxError:
-                    return None
-    return out
+def added_lines(old, new):
+    """比 old 多写了几行。改一行算一行。"""
+    return sum(line.startswith("+") and not line.startswith("+++ ") for line in diff_text(old, new).splitlines())

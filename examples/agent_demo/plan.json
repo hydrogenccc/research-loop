@@ -3,8 +3,6 @@
   "questions": "questions.csv",
   "editable": ["agent.py"],
   "readable": ["examples.csv"],
-  "context": "客户的提问是英文，一共 77 种意图。examples.csv 里有 385 条带答案的提问，每种意图 5 条。平均每道题最多问 2 次模型，每次回答最多 60 个 token。只用 Python 标准库。",
-  "ideas": 4,
   "timeout": 240,
   "model": {
     "name": "deepseek-flash",

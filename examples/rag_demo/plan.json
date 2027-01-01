@@ -3,8 +3,7 @@
   "questions": "questions.csv",
   "editable": ["rag"],
   "readable": ["articles.jsonl"],
-  "context": "客户的提问是英文。知识库有 3003 篇帮助文章，每篇有 id、title、text，text 的第一行就是标题。embed.py 里的 embed 把一组文字变成向量，返回 numpy 数组，一行一个，长度都是 1。可以用 numpy 和 Python 标准库。",
   "model": {
-    "embedding": {"name": "bge-small-en-v1.5", "url": "http://localhost:8080/v1"}
+    "embedding": {"name": "bge-small-en-v1.5", "url": "http://localhost:8813/v1"}
   }
 }

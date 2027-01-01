@@ -4,14 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "research-loop"
-version = "0.1.0"
-description = "Retest AI-written commits one by one on unseen questions, and keep only what really helped"
+version = "0.2.0"
+description = "Did the AI really make your agent better? Retest every commit on questions it has never seen"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
     "python-dotenv>=1.2.4",
+    "urllib3>=2.5",
 ]
 
 [project.urls]
@@ -20,19 +21,6 @@ Repository = "https://github.com/hydrogenccc/research-loop"
 
 [project.scripts]
 research-loop = "research_loop.cli:main"
-research-loop-mcp = "research_loop.mcp_server:main"
-research-loop-desk = "research_loop.desk:main"
-
-[project.optional-dependencies]
-mcp = [
-    "mcp>=2.4.0",
-]
-demo = [
-    "scikit-learn>=1.6",
-]
 
 [tool.setuptools.packages.find]
 where = ["src"]
-
-[tool.setuptools.package-data]
-research_loop = ["desk.html"]

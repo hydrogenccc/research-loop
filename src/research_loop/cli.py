@@ -1,86 +1,74 @@
-"""命令行入口：检查已有结果、比较两种方法、让智能体找改进。"""
+"""命令行：research-loop audit 计划 起点..终点。"""
 
 from __future__ import annotations
 
 import argparse
-import json
+import os
 import sys
-from datetime import datetime
+from importlib.metadata import version
 from pathlib import Path
 
-from research_loop.check import CheckError, check
-from research_loop.check_report import as_dict, as_html, as_text
-from research_loop.journal import DEFAULT, Journal
-from research_loop.study_cli import add_commands, handle
+from research_loop import AuditError
+from research_loop.audit import audit
+from research_loop.plan import load
+from research_loop.report import as_html, as_json, as_markdown, as_text
+from research_loop.store import Store
 
-COLUMNS = {"method": "方法", "seed": "种子", "dataset": "数据集", "status": "状态"}
-
-
-def _pairs(items, option, shape):
-    pairs = {}
-    for item in items:
-        name, separator, value = item.rpartition("=")
-        if not separator or not name.strip() or not value.strip():
-            raise CheckError(f"{option} 要写成 {shape}，收到的是 {item}")
-        pairs[name.strip()] = value.strip()
-    return pairs
+AGAIN = "再跑一次同样的命令，就会接着来，跑过的不会重来"
 
 
-def run_check(args) -> int:
-    """0 表示成立且没有问题，1 表示有问题，2 表示输入需要修改。"""
+def main(argv=None):
+    """返回退出码：0 是检查完了，1 是没达到 --require 的要求，2 是没能检查完，130 是用户中断。"""
+    args = _arguments(argv)
+
+    def tell(text):  # 过程写到标准错误，标准输出只放结果
+        print(text, file=sys.stderr, flush=True)
     try:
-        report = check(args.runs, args.claim, args.metric, args.lower_is_better,
-                       args.dataset, _pairs(args.reported, "--reported", "方法=数字"),
-                       _pairs(args.where, "--where", "字段=取值"),
-                       {kind: getattr(args, f"{kind}_col") for kind in COLUMNS
-                        if getattr(args, f"{kind}_col")}, args.logs, args.looks)
-    except CheckError as error:
-        print(f"无法检查：{error}", file=sys.stderr)
-        return 2
-    if args.html:
-        created = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")
-        args.html.parent.mkdir(parents=True, exist_ok=True)
-        args.html.write_text(as_html(report, created), encoding="utf-8")
-    if args.json:
-        print(json.dumps(as_dict(report), ensure_ascii=False, indent=2))
-    else:
-        print(as_text(report))
-        if args.html:
-            print(f"\n报告已写入 {args.html}")
-    return 0 if report.clean else 1
+        plan, history = load(args.plan, args.span)
+        place = history.root / ".research-loop"
+        store = Store(args.db or place / "store.sqlite3")
+        if args.before:
+            store.remember(args.before.read_text(encoding="utf-8"))
+        if args.budget and not (plan.model.get("prices") or any("price" in one for one in (*plan.tools.values(), plan.model.get("embedding", {}), plan.model.get("rerank", {})))):
+            raise AuditError("用 --budget 之前，要在计划的 model 里写明 prices（每百万 token 的价格），不然算不出花了多少")
+        report = audit(plan, history, store, not args.no_isolation, tell, args.budget, args.require)
+        page = args.html or place / "report.html"
+        for path, text in ((page, as_html(report)), (args.summary, as_markdown(report) if args.summary else "")):
+            if path:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+        tell("")
+        print(as_json(report) if args.json else as_text(report), flush=True)
+        tell(f"\n网页报告：{os.path.relpath(page)}")
+        return int(report.passed is False)
+    except AuditError as error:
+        tell(f"没法检查：{error}")
+    except (OSError, RuntimeError) as error:  # 断网、余额不足、模型服务出故障等，和被检查的代码无关
+        tell(f"停下来了：{error}。{'' if AGAIN[:3] in str(error) else f'处理好以后，{AGAIN}'}")
+    except KeyboardInterrupt:
+        tell(f"\n停下来了。{AGAIN}")
+        return 130
+    return 2
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(prog="research-loop")
-    parser.add_argument("--db", type=Path, default=DEFAULT, help="记录放在哪，默认 %(default)s")
-    commands = parser.add_subparsers(dest="command", required=True)
-
-    checker = commands.add_parser("check", help="检查实验记录是否支持“A 比 B 好”")
-    checker.add_argument("runs", type=Path, help="CSV、JSON、JSONL 文件，或放这些文件的文件夹")
-    checker.add_argument("--claim", required=True, help='"A > B" 或 "A 比 B 好"，都表示 A 更好')
-    checker.add_argument("--metric", required=True, help="指标字段名，比如 accuracy")
-    checker.add_argument("--lower-is-better", action="store_true", help="指标越低越好，比如 loss")
-    checker.add_argument("--dataset", help="只检查一个数据集")
-    checker.add_argument("--reported", action="append", default=[], metavar="方法=数字",
-                         help="你在报告里写的数字，可以写多次")
-    checker.add_argument("--where", action="append", default=[], metavar="字段=取值",
-                         help="只看某种配置的记录，可以写多次")
-    for kind, label in COLUMNS.items():
-        checker.add_argument(f"--{kind}-col", metavar="列名", help=f"{label}在哪一列，默认自动识别")
-    checker.add_argument("--looks", type=int, default=1, metavar="次数",
-                         help="边加种子边看结果时，总共打算看几次；次数越多标准越严")
-    checker.add_argument("--logs", type=Path,
-                         help="训练日志文件夹，用来找出跑过但没写进结果表的运行")
-    checker.add_argument("--html", type=Path, help="另存一页 HTML 报告")
-    checker.add_argument("--json", action="store_true", help="输出 JSON，方便接入其他程序")
-
-    add_commands(commands)
-
-    args = parser.parse_args()
-    if args.command == "check":
-        sys.exit(run_check(args))
-    sys.exit(handle(args, Journal(args.db)))
+def _arguments(argv):
+    parser = argparse.ArgumentParser(prog="research-loop", description="AI 改了你的智能体，改动真的有用吗？换它没见过的题，把每一版重考一遍。")
+    parser.add_argument("--version", action="version", version=version("research-loop"))
+    commands = parser.add_subparsers(dest="command", required=True, metavar="audit")
+    one = commands.add_parser("audit", help="重考一串提交：整体真的变好了吗，哪几处真有用，停在哪一版就够了")
+    one.add_argument("plan", type=Path, metavar="计划", help="比如 plan.json")
+    one.add_argument("span", metavar="起点..终点", help="要检查的提交，比如 main..HEAD。起点是改动之前的那个提交")
+    one.add_argument("--budget", type=float, metavar="钱", help="最多花多少，和计划里的 prices 用同一种货币。不写就用计划里的")
+    one.add_argument("--require", choices=["better", "no-worse"], default="",
+                     help="合并的要求，没达到就返回 1，给 CI 用。better：要证明整体变好；no-worse：要证明整体最多差 3 个百分点（计划里的 margin）")
+    one.add_argument("--html", type=Path, metavar="文件", help="网页报告写到哪，默认是仓库里的 .research-loop/report.html")
+    one.add_argument("--summary", type=Path, metavar="文件", help="另写一份 Markdown，适合贴到 PR 里")
+    one.add_argument("--json", action="store_true", help="结果用 JSON 输出，给别的程序读")
+    one.add_argument("--db", type=Path, metavar="文件", help="记录存在哪，默认是仓库里的 .research-loop/store.sqlite3")
+    one.add_argument("--before", type=Path, metavar="文件", help="以前的 PR 评论，存成一个文件。从里面数这些题考过几次，给 CI 用")
+    one.add_argument("--no-isolation", action="store_true", help="不隔离，直接运行 AI 写的代码。它能读写你的文件，只在一次性的机器上用")
+    return parser.parse_args(argv)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

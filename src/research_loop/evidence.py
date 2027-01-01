@@ -112,10 +112,10 @@ def _border(test, yes, no):
     return yes
 
 
-def hopeless(diffs, alpha, most, hope=1.5):
-    """真实差距就算比目前看到的大一些（hope 倍标准误），答完事先定好的 most 道题也分不出好坏。提前放弃只会少下结论。
+def outlook(diffs, alpha, most, hope=1.5):
+    """照目前的样子答完事先定好的 most 道题，区间大概会落在哪。两头都往有利的方向放宽 hope 倍标准误，返回 (下限, 上限)。
 
-    取 1.5 倍时省下的题和少认出的改进，见 evaluation/ITEM_SIM.md。
+    放宽了还是没希望，才提前放弃。提前放弃只会少下结论，不会多出错。1.5 倍是试出来的：再小会漏掉真改进，再大省不下几道题。
     """
     count, late = Counter(diffs), alpha * (1 - EARLY)
     n, center = count.total(), _mean(count)
@@ -126,4 +126,10 @@ def hopeless(diffs, alpha, most, hope=1.5):
     else:
         reach = math.sqrt(2 * math.log(2 / late) * square / most)
         low, high = center - reach, center + reach
-    return low + slack < 0 < high - slack
+    return low + slack, high - slack
+
+
+def hopeless(diffs, alpha, most, hope=1.5):
+    """答完 most 道题，多半也分不出好坏。"""
+    low, high = outlook(diffs, alpha, most, hope)
+    return low < 0 < high
