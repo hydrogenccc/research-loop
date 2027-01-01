@@ -19,3 +19,4 @@ jobs:
           plan: examples/audit_demo/plan.json
           range: HEAD..${{ github.event.pull_request.head.sha }}
           comment: true
+          require: better  # 没证明变好就不让过
