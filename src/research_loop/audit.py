@@ -107,7 +107,8 @@ class Exam:
                 raise
         took = time.monotonic() - started
         if (left := took * (self.plan.batches - batch - 1)) > 20:  # 很快就完的不用报
-            self.tell(f"第 {batch + 1}/{self.plan.batches} 批：{len(todo)} 版答完，用了 {took:.0f} 秒，最多还要约 {math.ceil(left / 60)} 分钟")
+            more = "第一批要先给资料算向量，后面会快很多" if batch == 0 and "embedding" in self.plan.model else f"最多还要约 {math.ceil(left / 60)} 分钟"
+            self.tell(f"第 {batch + 1}/{self.plan.batches} 批：{len(todo)} 版答完，用了 {took:.0f} 秒，{more}")
 
     def _keep(self, at, row):
         self.plan.check_unchanged()
