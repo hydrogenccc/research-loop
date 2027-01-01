@@ -54,7 +54,8 @@ th{font-weight:500;color:var(--muted);font-size:14px}th,td{text-align:left;verti
 </div>
 <div class="card"><p class="small muted">重考得出的每一版的正确率（%）</p><div class="chart"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="10.00,84.52 30.00,28.94 50.00,29.65 70.00,15.48 90.00,27.74"/></svg><u style="left:70%"></u><em style="left:70%">停在这里就够了</em><i class="wait" style="left:10%;top:84.52%"></i><b style="left:10%;top:84.52%">78.8</b><i class="ok" style="left:30%;top:28.94%"></i><b style="left:30%;top:28.94%">86.0</b><i class="wait" style="left:50%;top:29.65%"></i><b style="left:50%;top:29.65%">85.9</b><i class="ok" style="left:70%;top:15.48%"></i><b style="left:70%;top:15.48%">87.7</b><i class="bad" style="left:90%;top:27.74%"></i><b style="left:90%;top:27.74%">86.2</b><span style="left:10%">改动前</span><span style="left:30%">第 1 处</span><span style="left:50%">第 2 处</span><span style="left:70%">第 3 处</span><span style="left:90%">第 4 处</span></div></div>
 <p>它只看 Git 里的提交，所以改代码的是 Claude Code、Codex、Cursor 还是人，都一样查。你的仓库不会被改动，用哪一版由你决定。</p>
-<p>三份真实的报告，改代码的都是 DeepSeek：<a href="reports/rag.html">上面这个客服机器人</a>、<a href="reports/search.html">找相似提问的检索程序</a>、<a href="reports/agent.html">会问大模型的意图识别</a>。</p>
+<p>也有白忙一场的。另一个语音助手，AI 留下 4 处改动，自己测从 58 分涨到 64 分；换 2000 道新题重考，从 53.8 到 52.2，没有一处能证明有用。</p>
+<p>四份真实的报告，改代码的都是 DeepSeek：<a href="reports/rag.html">上面的客服机器人</a>、<a href="reports/voice.html">白忙一场的语音助手</a>、<a href="reports/search.html">找相似提问</a>、<a href="reports/agent.html">会问大模型的意图识别</a>。</p>
 
 <h2>光靠运气能“改进”几处？自己试试</h2>
 <p>假设有一个 AI 一点用也没有：它试的 12 个办法，没有一个真的让程序变好，真实水平一直是 80 分。它也用同样的 100 道题考自己，分数高了就留下。</p>
@@ -62,10 +63,10 @@ th{font-weight:500;color:var(--muted);font-size:14px}th,td{text-align:left;verti
 <p class="small muted">这是在你手机或电脑上现算的模拟：每个办法让四成的题重新碰一次运气，答对的机会始终是 80%。</p>
 
 <h2>判得准吗</h2>
-<p>到现在一共检查过 149 处 AI 写的改动，<b>能证明真有用的只有 49 处</b>：</p>
+<p>到现在一共检查过 186 处 AI 写的改动，<b>能证明真有用的只有 71 处</b>：</p>
 <div style="overflow-x:auto"><table class="num">
 <tr><th>谁写的</th><th>改动</th><th>真有用</th><th>变差了</th><th>看不出</th></tr>
-<tr><td>DeepSeek，改四种程序</td><td>69</td><td class="ok">34</td><td>0</td><td>35</td></tr>
+<tr><td>DeepSeek，改六种程序</td><td>106</td><td class="ok">56</td><td class="bad">2</td><td>48</td></tr>
 <tr><td>Claude Code</td><td>24</td><td class="ok">5</td><td>0</td><td>19</td></tr>
 <tr><td>Codex</td><td>19</td><td class="ok">4</td><td>0</td><td>15</td></tr>
 <tr><td>Antigravity</td><td>19</td><td class="ok">3</td><td class="bad">1</td><td>15</td></tr>
@@ -73,8 +74,9 @@ th{font-weight:500;color:var(--muted);font-size:14px}th,td{text-align:left;verti
 </table></div>
 <p class="small muted">后四种来自<a href="https://arxiv.org/abs/2607.18064">一篇论文</a>公开的历史，改的是同一个程序。每种只有 3 轮，不能拿来比谁更强。</p>
 <ul>
-<li><b>判成“真有用”的靠得住。</b>DeepSeek 那 34 处，再用另一批谁都没用过的题核对：32 处得到证实，另外 2 处也涨了，只是题不够多。没有一处判错。</li>
-<li><b>“看不出”不等于没用</b>，多半是题不够多。那 35 处里有 5 处其实有用。</li>
+<li><b>判成“真有用”的靠得住。</b>DeepSeek 那 56 处，再用另一批谁都没用过的题核对：54 处得到证实，另外 2 处也涨了，只是题不够多。没有一处判反。</li>
+<li><b>“停在第几处”也靠得住。</b>先公开登记标准，再让 DeepSeek 另外改 10 串程序来验证：推荐的版本，最多比后面最好的一版低 1.2 个百分点；和最后一版比，平均还高 0.5，代码少两成。<a href="https://github.com/hydrogenccc/research-loop/blob/main/evaluation/STOP.md">看结果</a></li>
+<li><b>“看不出”不等于没用</b>，多半是题不够多。那 48 处里有 6 处其实有用。</li>
 <li>做法和判断标准都在开跑前提交到 Git，结果全部公布，包括没赢的。<a href="https://github.com/hydrogenccc/research-loop/blob/main/evaluation/README.md">看全部记录</a></li>
 </ul>
 

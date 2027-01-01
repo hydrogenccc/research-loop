@@ -76,7 +76,9 @@ def headline(report):
         return "没法比：没有一个提交跑得起来"
     said = {BETTER: "整体真的变好了", WORSE: "整体变差了", UNSURE: "看不出整体有没有变好", BROKEN: "没法比"}[report.whole.verdict]
     if report.stop.at < report.last:
-        said += f"，停在第 {report.stop.at} 个提交就够了" if report.stop.at else "，不建议合并"
+        if not report.stop.at:
+            return said + "，不建议合并"
+        said += f"，{'' if report.whole.verdict == BETTER else '要用的话'}停在第 {report.stop.at} 个提交就够了"
     return said
 
 

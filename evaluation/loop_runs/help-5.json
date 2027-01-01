@@ -1,0 +1,291 @@
+{
+ "task": "help",
+ "rep": 5,
+ "day": "2027-01-02",
+ "paid": 0.176,
+ "dev": [
+  21,
+  39,
+  42,
+  67,
+  82,
+  87,
+  88
+ ],
+ "ideas": [
+  {
+   "idea": "将词集合改为保留词频的计数器，并在评分时对匹配词使用文档长度的逆频率加权（IDF），因为常见词如“how/can/my/Wix”会干扰匹配，而标题中的稀有词更能指示正确文章，且该改动仍只需一次线性扫描。",
+   "dev": 39,
+   "kept": true,
+   "error": ""
+  },
+  {
+   "idea": "把标题行单独加权（标题中的匹配词权重乘以2.5），因为标题比正文更能概括文章主题，能让“Reordering”“Rulers”“Canceling”等关键标题词在候选文章中更突出，同时仍只做一次扫描。",
+   "dev": 42,
+   "kept": true,
+   "error": ""
+  },
+  {
+   "idea": "在计算查询词权重时，根据该词在查询中的 idf（而非仅固定倍率加权标题），因为能降低“how/can/my/Wix”等常见查询词的干扰，使“reorder/catering/duplicate”等稀有主题词主导匹配，仍只需线性扫描。",
+   "dev": 42,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "加入轻量英文词形归一化（去常见复数/ing/ed 后缀），因为查询里的 reorder/rulers/columns/images/canceling 与标题中的 reordering/rulers/column/image/canceling 等变体会因精确词匹配而漏掉，归一化后能提升召回且仍只需一次线性扫描。",
+   "dev": 67,
+   "kept": true,
+   "error": ""
+  },
+  {
+   "idea": "对查询与文章中的停用词和学习类常见词（如 how/can/my/wix/help/article 等）直接忽略，避免它们在匹配和长度归一化中稀释真正主题词，使“canceling”“rulers”“subdomain”等关键词更突出，且仍只需一次线性扫描。",
+   "dev": 82,
+   "kept": true,
+   "error": ""
+  },
+  {
+   "idea": "把每篇文章的标题作为独立加权字段并参与 BM25 式 TF-IDF 评分（正文按词频、标题按更高权重合并，同时用查询覆盖度归一化），因为错例的正确文章往往在标题里直接含有 delete/image/subdomain/notifications 等主题词，而当前只把命中标为 2.5 倍且忽略标题词频，改为真正的字段加权与长度归一化可让短标题文章胜出。",
+   "dev": 81,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "在原有词集合匹配之外加入标题与正文的连续二元词组（bigram）匹配，并给予标题二元词组更高权重，因为像“Wix Payments”“Menu Issues”“Deleting an Image”这类主题短语能比单个词更精准地区分正确文章，且预处理仍可用线性扫描控制在时间限制内。",
+   "dev": 87,
+   "kept": true,
+   "error": ""
+  },
+  {
+   "idea": "在评分前将查询按语义停用/弱化词（如 setup/connect/create/choose/layout 等通用操作词）从匹配集中剔除并降低其在稀疏文档中的偶然命中贡献，因为错例多因查询里的通用动作词（set up/connect/create/customize）命中了大量无关文章，掩盖了 subdomain/gallery/menu/payments/instagram 等真正主题词，降低这些泛化动词干扰可让稀有主题词主导排序。",
+   "dev": 87,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "在评分前对查询去掉引号内的专有短语之外的“信息疑问框架词”（如 according/ensure/associated/commercial rights/choose text theme 等），并把原始查询中的多词精确短语按相邻词序列做顺序匹配加权，因为错例常是问题套话命中多篇，而正确文章标题含有与查询核心短语几乎完全相同的连续词序列，顺序短语比无序 bigram 更能突出这种结构性匹配。",
+   "dev": 79,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "将二元词组从无序集合改为保留相邻顺序与位置的局部同现特征（跳过停用词后相邻的两个实词也算），并对疑问句开头“How/What/Why...I/you/we”中句式词引入的伪 bigram 直接过滤，这能让“delete blog”“subdomain account”“menu missing”“connect instagram”等核心主题短语更准地命中正确标题，同时避免“can i”“how can”等高频句式 bigram 稀释排序，且只需增加一次线性扫描。",
+   "dev": 87,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "新增基于精确关键词（不经过词形还原）的小幅加分，因为像“blog”“subdomain”“Instagram”“menu”“privacy”等主题专有词在正确文章和查询中往往精确同形，能在已归一化的主评分之上进一步区分候选，同时只增加一次线性扫描。",
+   "dev": 87,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "对同一查询词在同一候选文章中命中的正文字与标题词分别计分，并对同时出现在标题和正文的词给予额外“双字段覆盖”加分，因为当前只把标题命中覆盖为 2.5 倍，若词同时存在于正文与标题也仍只算一次；补上字段覆盖奖励能让题目主题词既在标题又在正文出现的文章更突出。",
+   "dev": 88,
+   "kept": true,
+   "error": ""
+  }
+ ],
+ "chain": [
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        self.known = [set(text.split()) for text in known]\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        words = set(question.split())\n        scores = [len(words & other) for other in self.known]\n        return scores.index(max(scores))\n",
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\nimport math\nfrom collections import Counter\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        self.known = []\n        self.known_sets = []\n        df = Counter()\n        for text in known:\n            words = Counter(text.split())\n            self.known.append(words)\n            word_set = set(words)\n            self.known_sets.append(word_set)\n            df.update(word_set)\n        n = max(1, len(self.known))\n        self.idf = {word: math.log((n + 1.0) / (count + 1.0)) + 1.0\n                    for word, count in df.items()}\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        words = set(question.split())\n        best_index = 0\n        best_score = -1.0\n        for i, other in enumerate(self.known_sets):\n            score = 0.0\n            for word in words & other:\n                score += self.idf.get(word, 0.0)\n            if score > best_score:\n                best_score = score\n                best_index = i\n        return best_index\n",
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\nimport math\nfrom collections import Counter\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        self.known = []\n        self.known_sets = []\n        self.title_sets = []\n        df = Counter()\n        for text in known:\n            lines = text.splitlines()\n            title = lines[0] if lines else \"\"\n            body = \"\\n\".join(lines[1:]) if len(lines) > 1 else \"\"\n            words = Counter(text.split())\n            self.known.append(words)\n            word_set = set(words)\n            self.known_sets.append(word_set)\n            self.title_sets.append(set(title.split()))\n            df.update(word_set)\n        n = max(1, len(self.known))\n        self.idf = {word: math.log((n + 1.0) / (count + 1.0)) + 1.0\n                    for word, count in df.items()}\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        words = set(question.split())\n        best_index = 0\n        best_score = -1.0\n        for i, other in enumerate(self.known_sets):\n            score = 0.0\n            title_words = self.title_sets[i]\n            for word in words & other:\n                weight = self.idf.get(word, 0.0)\n                if word in title_words:\n                    weight *= 2.5\n                score += weight\n            if score > best_score:\n                best_score = score\n                best_index = i\n        return best_index\n",
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\nimport math\nfrom collections import Counter\n\n\ndef _stem(word):\n    \"\"\"轻量词形归一化：只处理常见英文后缀，避免引入重依赖。\"\"\"\n    w = word.lower()\n    if len(w) > 4 and w.endswith(\"ies\"):\n        return w[:-3] + \"y\"\n    if len(w) > 3 and w.endswith(\"es\"):\n        return w[:-2]\n    if len(w) > 3 and w.endswith(\"s\") and not w.endswith(\"ss\"):\n        return w[:-1]\n    if len(w) > 5 and w.endswith(\"ing\"):\n        base = w[:-3]\n        if len(base) > 2 and base[-1] == base[-2]:\n            base = base[:-1]\n        return base\n    if len(w) > 4 and w.endswith(\"ed\"):\n        base = w[:-2]\n        if len(base) > 2 and base[-1] == base[-2]:\n            base = base[:-1]\n        return base\n    return w\n\n\ndef _tokenize(text):\n    return [_stem(word) for word in text.split()]\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        self.known = []\n        self.known_sets = []\n        self.title_sets = []\n        df = Counter()\n        for text in known:\n            lines = text.splitlines()\n            title = lines[0] if lines else \"\"\n            words = Counter(_tokenize(text))\n            self.known.append(words)\n            word_set = set(words)\n            self.known_sets.append(word_set)\n            self.title_sets.append(set(_tokenize(title)))\n            df.update(word_set)\n        n = max(1, len(self.known))\n        self.idf = {word: math.log((n + 1.0) / (count + 1.0)) + 1.0\n                    for word, count in df.items()}\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        words = set(_tokenize(question))\n        best_index = 0\n        best_score = -1.0\n        for i, other in enumerate(self.known_sets):\n            score = 0.0\n            title_words = self.title_sets[i]\n            for word in words & other:\n                weight = self.idf.get(word, 0.0)\n                if word in title_words:\n                    weight *= 2.5\n                score += weight\n            if score > best_score:\n                best_score = score\n                best_index = i\n        return best_index\n",
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\nimport math\nfrom collections import Counter\n\n\n_STOPWORDS = {\n    \"a\", \"an\", \"the\", \"and\", \"or\", \"but\", \"if\", \"then\", \"so\", \"than\",\n    \"of\", \"to\", \"in\", \"on\", \"at\", \"for\", \"from\", \"by\", \"with\", \"about\",\n    \"as\", \"into\", \"over\", \"after\", \"before\", \"between\", \"through\", \"during\",\n    \"without\", \"within\", \"under\", \"above\", \"again\", \"further\", \"once\",\n    \"is\", \"are\", \"was\", \"were\", \"be\", \"been\", \"being\", \"am\", \"do\", \"does\",\n    \"did\", \"doing\", \"have\", \"has\", \"had\", \"having\", \"will\", \"would\", \"shall\",\n    \"should\", \"can\", \"could\", \"may\", \"might\", \"must\", \"i\", \"me\", \"my\", \"mine\",\n    \"we\", \"us\", \"our\", \"ours\", \"you\", \"your\", \"yours\", \"he\", \"him\", \"his\",\n    \"she\", \"her\", \"hers\", \"it\", \"its\", \"they\", \"them\", \"their\", \"theirs\",\n    \"this\", \"that\", \"these\", \"those\", \"what\", \"which\", \"who\", \"whom\", \"whose\",\n    \"when\", \"where\", \"why\", \"how\", \"all\", \"any\", \"both\", \"each\", \"few\", \"more\",\n    \"most\", \"other\", \"some\", \"such\", \"no\", \"nor\", \"not\", \"only\", \"own\", \"same\",\n    \"too\", \"very\", \"just\", \"also\", \"here\", \"there\", \"up\", \"down\", \"out\", \"off\",\n    \"please\", \"help\", \"article\", \"articles\", \"wix\", \"site\", \"website\", \"page\",\n    \"account\", \"user\", \"users\", \"use\", \"using\", \"used\", \"set\", \"setting\", \"settings\",\n    \"way\", \"ways\", \"need\", \"needs\", \"want\", \"wants\", \"know\", \"need\", \"get\", \"got\",\n    \"make\", \"made\", \"take\", \"give\", \"see\", \"look\", \"find\", \"found\", \"tell\",\n    \"explain\", \"difference\", \"differences\", \"between\", \"vs\", \"versus\",\n}\n\n\ndef _stem(word):\n    \"\"\"轻量词形归一化：只处理常见英文后缀，避免引入重依赖。\"\"\"\n    w = word.lower()\n    if len(w) > 4 and w.endswith(\"ies\"):\n        return w[:-3] + \"y\"\n    if len(w) > 3 and w.endswith(\"es\"):\n        return w[:-2]\n    if len(w) > 3 and w.endswith(\"s\") and not w.endswith(\"ss\"):\n        return w[:-1]\n    if len(w) > 5 and w.endswith(\"ing\"):\n        base = w[:-3]\n        if len(base) > 2 and base[-1] == base[-2]:\n            base = base[:-1]\n        return base\n    if len(w) > 4 and w.endswith(\"ed\"):\n        base = w[:-2]\n        if len(base) > 2 and base[-1] == base[-2]:\n            base = base[:-1]\n        return base\n    return w\n\n\ndef _tokenize(text):\n    tokens = []\n    for raw in text.split():\n        # 去掉首尾标点，保留内部连字符等作为普通字符；简单剥离常见引号/括号/问号。\n        word = raw.strip(\"\\\"'“”‘’()[]{}<>.,;:!?/\\\\|-_+\")\n        word = word.lower()\n        if not word:\n            continue\n        if word.isdigit():\n            continue\n        stemmed = _stem(word)\n        if stemmed in _STOPWORDS or word in _STOPWORDS:\n            continue\n        tokens.append(stemmed)\n    return tokens\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        self.known = []\n        self.known_sets = []\n        self.title_sets = []\n        df = Counter()\n        for text in known:\n            lines = text.splitlines()\n            title = lines[0] if lines else \"\"\n            words = Counter(_tokenize(text))\n            self.known.append(words)\n            word_set = set(words)\n            self.known_sets.append(word_set)\n            self.title_sets.append(set(_tokenize(title)))\n            df.update(word_set)\n        n = max(1, len(self.known))\n        self.idf = {word: math.log((n + 1.0) / (count + 1.0)) + 1.0\n                    for word, count in df.items()}\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        words = set(_tokenize(question))\n        best_index = 0\n        best_score = -1.0\n        for i, other in enumerate(self.known_sets):\n            score = 0.0\n            title_words = self.title_sets[i]\n            for word in words & other:\n                weight = self.idf.get(word, 0.0)\n                if word in title_words:\n                    weight *= 2.5\n                score += weight\n            if score > best_score:\n                best_score = score\n                best_index = i\n        return best_index\n",
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\nimport math\nfrom collections import Counter\n\n\n_STOPWORDS = {\n    \"a\", \"an\", \"the\", \"and\", \"or\", \"but\", \"if\", \"then\", \"so\", \"than\",\n    \"of\", \"to\", \"in\", \"on\", \"at\", \"for\", \"from\", \"by\", \"with\", \"about\",\n    \"as\", \"into\", \"over\", \"after\", \"before\", \"between\", \"through\", \"during\",\n    \"without\", \"within\", \"under\", \"above\", \"again\", \"further\", \"once\",\n    \"is\", \"are\", \"was\", \"were\", \"be\", \"been\", \"being\", \"am\", \"do\", \"does\",\n    \"did\", \"doing\", \"have\", \"has\", \"had\", \"having\", \"will\", \"would\", \"shall\",\n    \"should\", \"can\", \"could\", \"may\", \"might\", \"must\", \"i\", \"me\", \"my\", \"mine\",\n    \"we\", \"us\", \"our\", \"ours\", \"you\", \"your\", \"yours\", \"he\", \"him\", \"his\",\n    \"she\", \"her\", \"hers\", \"it\", \"its\", \"they\", \"them\", \"their\", \"theirs\",\n    \"this\", \"that\", \"these\", \"those\", \"what\", \"which\", \"who\", \"whom\", \"whose\",\n    \"when\", \"where\", \"why\", \"how\", \"all\", \"any\", \"both\", \"each\", \"few\", \"more\",\n    \"most\", \"other\", \"some\", \"such\", \"no\", \"nor\", \"not\", \"only\", \"own\", \"same\",\n    \"too\", \"very\", \"just\", \"also\", \"here\", \"there\", \"up\", \"down\", \"out\", \"off\",\n    \"please\", \"help\", \"article\", \"articles\", \"wix\", \"site\", \"website\", \"page\",\n    \"account\", \"user\", \"users\", \"use\", \"using\", \"used\", \"set\", \"setting\", \"settings\",\n    \"way\", \"ways\", \"need\", \"needs\", \"want\", \"wants\", \"know\", \"need\", \"get\", \"got\",\n    \"make\", \"made\", \"take\", \"give\", \"see\", \"look\", \"find\", \"found\", \"tell\",\n    \"explain\", \"difference\", \"differences\", \"between\", \"vs\", \"versus\",\n}\n\n\ndef _stem(word):\n    \"\"\"轻量词形归一化：只处理常见英文后缀，避免引入重依赖。\"\"\"\n    w = word.lower()\n    if len(w) > 4 and w.endswith(\"ies\"):\n        return w[:-3] + \"y\"\n    if len(w) > 3 and w.endswith(\"es\"):\n        return w[:-2]\n    if len(w) > 3 and w.endswith(\"s\") and not w.endswith(\"ss\"):\n        return w[:-1]\n    if len(w) > 5 and w.endswith(\"ing\"):\n        base = w[:-3]\n        if len(base) > 2 and base[-1] == base[-2]:\n            base = base[:-1]\n        return base\n    if len(w) > 4 and w.endswith(\"ed\"):\n        base = w[:-2]\n        if len(base) > 2 and base[-1] == base[-2]:\n            base = base[:-1]\n        return base\n    return w\n\n\ndef _tokenize(text):\n    tokens = []\n    for raw in text.split():\n        # 去掉首尾标点，保留内部连字符等作为普通字符；简单剥离常见引号/括号/问号。\n        word = raw.strip(\"\\\"'“”‘’()[]{}<>.,;:!?/\\\\|-_+\")\n        word = word.lower()\n        if not word:\n            continue\n        if word.isdigit():\n            continue\n        stemmed = _stem(word)\n        if stemmed in _STOPWORDS or word in _STOPWORDS:\n            continue\n        tokens.append(stemmed)\n    return tokens\n\n\ndef _bigrams(tokens):\n    return {(tokens[i], tokens[i + 1]) for i in range(len(tokens) - 1)}\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        self.known = []\n        self.known_sets = []\n        self.title_sets = []\n        self.known_bigrams = []\n        self.title_bigrams = []\n        df = Counter()\n        bg_df = Counter()\n        for text in known:\n            lines = text.splitlines()\n            title = lines[0] if lines else \"\"\n            tokens = _tokenize(text)\n            words = Counter(tokens)\n            self.known.append(words)\n            word_set = set(words)\n            self.known_sets.append(word_set)\n            title_tokens = _tokenize(title)\n            self.title_sets.append(set(title_tokens))\n            bg = _bigrams(tokens)\n            self.known_bigrams.append(bg)\n            self.title_bigrams.append(_bigrams(title_tokens))\n            df.update(word_set)\n            bg_df.update(bg)\n        n = max(1, len(self.known))\n        self.idf = {word: math.log((n + 1.0) / (count + 1.0)) + 1.0\n                    for word, count in df.items()}\n        self.bg_idf = {bg: math.log((n + 1.0) / (count + 1.0)) + 1.0\n                       for bg, count in bg_df.items()}\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        qtokens = _tokenize(question)\n        words = set(qtokens)\n        qbigrams = _bigrams(qtokens)\n        best_index = 0\n        best_score = -1.0\n        for i, other in enumerate(self.known_sets):\n            score = 0.0\n            title_words = self.title_sets[i]\n            for word in words & other:\n                weight = self.idf.get(word, 0.0)\n                if word in title_words:\n                    weight *= 2.5\n                score += weight\n\n            known_bg = self.known_bigrams[i]\n            title_bg = self.title_bigrams[i]\n            for bg in qbigrams & known_bg:\n                weight = self.bg_idf.get(bg, 0.0) * 1.3\n                if bg in title_bg:\n                    weight *= 2.0\n                score += weight\n\n            if score > best_score:\n                best_score = score\n                best_index = i\n        return best_index\n",
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\nimport math\nfrom collections import Counter\n\n\n_STOPWORDS = {\n    \"a\", \"an\", \"the\", \"and\", \"or\", \"but\", \"if\", \"then\", \"so\", \"than\",\n    \"of\", \"to\", \"in\", \"on\", \"at\", \"for\", \"from\", \"by\", \"with\", \"about\",\n    \"as\", \"into\", \"over\", \"after\", \"before\", \"between\", \"through\", \"during\",\n    \"without\", \"within\", \"under\", \"above\", \"again\", \"further\", \"once\",\n    \"is\", \"are\", \"was\", \"were\", \"be\", \"been\", \"being\", \"am\", \"do\", \"does\",\n    \"did\", \"doing\", \"have\", \"has\", \"had\", \"having\", \"will\", \"would\", \"shall\",\n    \"should\", \"can\", \"could\", \"may\", \"might\", \"must\", \"i\", \"me\", \"my\", \"mine\",\n    \"we\", \"us\", \"our\", \"ours\", \"you\", \"your\", \"yours\", \"he\", \"him\", \"his\",\n    \"she\", \"her\", \"hers\", \"it\", \"its\", \"they\", \"them\", \"their\", \"theirs\",\n    \"this\", \"that\", \"these\", \"those\", \"what\", \"which\", \"who\", \"whom\", \"whose\",\n    \"when\", \"where\", \"why\", \"how\", \"all\", \"any\", \"both\", \"each\", \"few\", \"more\",\n    \"most\", \"other\", \"some\", \"such\", \"no\", \"nor\", \"not\", \"only\", \"own\", \"same\",\n    \"too\", \"very\", \"just\", \"also\", \"here\", \"there\", \"up\", \"down\", \"out\", \"off\",\n    \"please\", \"help\", \"article\", \"articles\", \"wix\", \"site\", \"website\", \"page\",\n    \"account\", \"user\", \"users\", \"use\", \"using\", \"used\", \"set\", \"setting\", \"settings\",\n    \"way\", \"ways\", \"need\", \"needs\", \"want\", \"wants\", \"know\", \"get\", \"got\",\n    \"make\", \"made\", \"take\", \"give\", \"see\", \"look\", \"find\", \"found\", \"tell\",\n    \"explain\", \"difference\", \"differences\", \"between\", \"vs\", \"versus\",\n}\n\n\ndef _stem(word):\n    \"\"\"轻量词形归一化：只处理常见英文后缀，避免引入重依赖。\"\"\"\n    w = word.lower()\n    if len(w) > 4 and w.endswith(\"ies\"):\n        return w[:-3] + \"y\"\n    if len(w) > 3 and w.endswith(\"es\"):\n        return w[:-2]\n    if len(w) > 3 and w.endswith(\"s\") and not w.endswith(\"ss\"):\n        return w[:-1]\n    if len(w) > 5 and w.endswith(\"ing\"):\n        base = w[:-3]\n        if len(base) > 2 and base[-1] == base[-2]:\n            base = base[:-1]\n        return base\n    if len(w) > 4 and w.endswith(\"ed\"):\n        base = w[:-2]\n        if len(base) > 2 and base[-1] == base[-2]:\n            base = base[:-1]\n        return base\n    return w\n\n\ndef _tokenize(text):\n    tokens = []\n    for raw in text.split():\n        word = raw.strip(\"\\\"'“”‘’()[]{}<>.,;:!?/\\\\|-_+\")\n        word = word.lower()\n        if not word:\n            continue\n        if word.isdigit():\n            continue\n        stemmed = _stem(word)\n        if stemmed in _STOPWORDS or word in _STOPWORDS:\n            continue\n        tokens.append(stemmed)\n    return tokens\n\n\ndef _bigrams(tokens):\n    return {(tokens[i], tokens[i + 1]) for i in range(len(tokens) - 1)}\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        self.known = []\n        self.known_sets = []\n        self.title_sets = []\n        self.known_bigrams = []\n        self.title_bigrams = []\n        df = Counter()\n        bg_df = Counter()\n        for text in known:\n            lines = text.splitlines()\n            title = lines[0] if lines else \"\"\n            tokens = _tokenize(text)\n            words = Counter(tokens)\n            self.known.append(words)\n            word_set = set(words)\n            self.known_sets.append(word_set)\n            title_tokens = _tokenize(title)\n            self.title_sets.append(set(title_tokens))\n            bg = _bigrams(tokens)\n            self.known_bigrams.append(bg)\n            self.title_bigrams.append(_bigrams(title_tokens))\n            df.update(word_set)\n            bg_df.update(bg)\n        n = max(1, len(self.known))\n        self.idf = {word: math.log((n + 1.0) / (count + 1.0)) + 1.0\n                    for word, count in df.items()}\n        self.bg_idf = {bg: math.log((n + 1.0) / (count + 1.0)) + 1.0\n                       for bg, count in bg_df.items()}\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        qtokens = _tokenize(question)\n        words = set(qtokens)\n        qbigrams = _bigrams(qtokens)\n        best_index = 0\n        best_score = -1.0\n        for i, other in enumerate(self.known_sets):\n            score = 0.0\n            title_words = self.title_sets[i]\n            matched_words = words & other\n            for word in matched_words:\n                weight = self.idf.get(word, 0.0)\n                if word in title_words:\n                    weight *= 2.5\n                    score += weight\n                    # 双字段覆盖奖励：该词同时出现在标题与正文，主题更确定。\n                    score += self.idf.get(word, 0.0) * 0.75\n                else:\n                    score += weight\n\n            known_bg = self.known_bigrams[i]\n            title_bg = self.title_bigrams[i]\n            for bg in qbigrams & known_bg:\n                weight = self.bg_idf.get(bg, 0.0) * 1.3\n                if bg in title_bg:\n                    weight *= 2.0\n                score += weight\n\n            if score > best_score:\n                best_score = score\n                best_index = i\n        return best_index\n"
+ ],
+ "report": {
+  "goal": "从帮助文章里，找出能回答客户提问的那一篇",
+  "metric": "正确率",
+  "versions": [
+   {
+    "commit": "724736df8181",
+    "title": "改动之前",
+    "versus": null,
+    "found": {
+     "verdict": "",
+     "diff": 0.0,
+     "low": -1.0,
+     "high": 1.0,
+     "items": 0,
+     "changed": 0,
+     "error": ""
+    },
+    "right": 0.18428571428571427,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 0,
+    "slips": ""
+   },
+   {
+    "commit": "3389b2d",
+    "title": "将词集合改为保留词频的计数器，并在评分时对匹配词使用文档长度的逆频率加权（IDF）",
+    "versus": 0,
+    "found": {
+     "verdict": "真有用",
+     "diff": 0.18007662835249041,
+     "low": 0.10459301862306819,
+     "high": 0.26154464924771537,
+     "items": 522,
+     "changed": 108,
+     "error": ""
+    },
+    "right": 0.36436234263820466,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 25,
+    "slips": ""
+   },
+   {
+    "commit": "72a5edb",
+    "title": "把标题行单独加权（标题中的匹配词权重乘以2.5）",
+    "versus": 1,
+    "found": {
+     "verdict": "真有用",
+     "diff": 0.08045977011494253,
+     "low": 0.0033840517534330476,
+     "high": 0.1544267997972813,
+     "items": 522,
+     "changed": 80,
+     "error": ""
+    },
+    "right": 0.4448221127531472,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 10,
+    "slips": ""
+   },
+   {
+    "commit": "3fd5a24",
+    "title": "加入轻量英文词形归一化（去常见复数/ing/ed 后缀）",
+    "versus": 2,
+    "found": {
+     "verdict": "真有用",
+     "diff": 0.2681992337164751,
+     "low": 0.1764700657247344,
+     "high": 0.3681912445952812,
+     "items": 522,
+     "changed": 174,
+     "error": ""
+    },
+    "right": 0.7130213464696223,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 29,
+    "slips": ""
+   },
+   {
+    "commit": "e3ef0f9",
+    "title": "对查询与文章中的停用词和学习类常见词（如 how/can/my/wix/help/article 等）直接忽略",
+    "versus": 3,
+    "found": {
+     "verdict": "真有用",
+     "diff": 0.0842911877394636,
+     "low": 0.0036793799988418313,
+     "high": 0.16386483241709227,
+     "items": 522,
+     "changed": 92,
+     "error": ""
+    },
+    "right": 0.7978571428571428,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 36,
+    "slips": ""
+   },
+   {
+    "commit": "b5e44dd",
+    "title": "在原有词集合匹配之外加入标题与正文的连续二元词组（bigram）匹配，并给予标题二元词组更高权重",
+    "versus": 4,
+    "found": {
+     "verdict": "真有用",
+     "diff": 0.037142857142857144,
+     "low": 0.011744068011768315,
+     "high": 0.06391631533677353,
+     "items": 1400,
+     "changed": 148,
+     "error": ""
+    },
+    "right": 0.835,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 29,
+    "slips": ""
+   },
+   {
+    "commit": "2c61b99",
+    "title": "对同一查询词在同一候选文章中命中的正文字与标题词分别计分，并对同时出现在标题和正文的词给予额外“双字段覆盖”加分",
+    "versus": 5,
+    "found": {
+     "verdict": "看不出",
+     "diff": -0.002142857142857143,
+     "low": -0.013302227994409544,
+     "high": 0.008294396054390873,
+     "items": 1400,
+     "changed": 15,
+     "error": ""
+    },
+    "right": 0.8328571428571429,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 8,
+    "slips": ""
+   }
+  ],
+  "last": 6,
+  "whole": {
+   "verdict": "真有用",
+   "diff": 0.6485714285714286,
+   "low": 0.6103553930750346,
+   "high": 0.6841838313765194,
+   "items": 1400,
+   "changed": 954,
+   "error": ""
+  },
+  "stop": {
+   "at": 5,
+   "most": 0.008875066850226045,
+   "gap": 0.0,
+   "risk": 0.06512579085120052,
+   "sure": false
+  },
+  "margin": 0.03,
+  "attempt": 1,
+  "questions": 1400,
+  "fewer": 8,
+  "dearer": null,
+  "spent": 0.0,
+  "notes": [],
+  "require": "",
+  "passed": null,
+  "history": "<!-- research-loop-history {\"asked\": [\"000473509812ba6c\", \"002fe85774d06360\", \"0060acc18efedf01\", \"00886d9db42c05d7\", \"0094751f6bf53601\", \"0096e68da41a5906\", \"009f65d1be991a1f\", \"00c113458eb69d23\", \"00d268f92b575294\", \"00d7582183722a04\", \"00f7bb9f31e9ab63\", \"0132f8beb0ebbd38\", \"013e80eb3e82e15b\", \"01422a506012dbaa\", \"0149a1a065b6f201\", \"01a7a212f936c137\", \"01dc7ad3610e17af\", \"01e9497e3320fa86\", \"01fe3445633af6c9\", \"025388cdedf7f55b\", \"0269d5cf93aa2772\", \"0275bcc40e770773\", \"029c32b24cf0765f\", \"02dd2235ed39e959\", \"02e8914e10b680a8\", \"031bb157523c5519\", \"034c7487b3df8857\", \"035a9ddc6c101603\", \"0379fdf1d30870d7\", \"037c10b62eb93d3a\", \"03cef26cbf47fb3d\", \"044b7b56ddd121d9\"], \"audits\": [[\"ee4b58dbb70cc434\", 1]]} -->",
+  "answers": [
+   {
+    "question": "整体真的变好了吗",
+    "answer": "真的变好了",
+    "detail": "正确率从 18.4% 到 83.3%，+64.9（+61.0 至 +68.4）"
+   },
+   {
+    "question": "哪几处真有用",
+    "answer": "6 个提交里 5 个真有用",
+    "detail": "1 个看不出"
+   },
+   {
+    "question": "停在哪一版就够了",
+    "answer": "第 5 个提交",
+    "detail": "能证明后面 1 个提交最多再好 0.9 个百分点，实际答下来没有更高。停在这里少 8 行代码"
+   }
+  ],
+  "take": "git switch -c picked b5e44dd"
+ },
+ "truth": [
+  "001000000001000000110000000100000010100100110011001000000000111110001100100010000010100101010010000000000001010100000000000001000000100110011000001000000000000100001000000000000100000111000101000110001000100000011000000000000000000001000000100001101010000100011000010100000000000000010000001000000000000100111000100110000000000001001000100000010000010100000000000001000000001000000000001100100001100000000000000110000101100001000100000011001000000000000100001000000000110000000000101001000011101000000000000000110000001001000001010001100100010000000011001000000100000001001000000000001000001101111000100010010001010010100100000000000010000000010000001000110000001001000000101100000000100000010101000000100100000010000100000000000000000000010101000000000000100001010000000001010000000010100110000000000000100010010000000000000000001100100001000100000001000100000000011010000001000000000000000000000010000100000000000110000000100000001100000100000011100100000000001000000000000000001000000001100000100000111000100000000101100100000000000100000100000010001000000111001110000000001010101001000000000110100000000010000011000001000000010010100000000000000000000000010101011000000100010000000010100011000100100000100001000100110001001000000001000000000100000100100001000000000001000000000111010100101000011000000000000000000000000000001000000001000100000000000100000010000100000000100000000000010000000001000001000000001000100000010011000000000010000001000000000000011000001000100010010000010000100001110100",
+  "001010000001101000110100100100000010100110110011001110001010111110001100100010010011100101010110110000011011110100000010000101000001101110011110001010010000000100001000000101000100000111101101001111011000110000011000000100000100000001000001100101111110000100010000010110000000000000010100101110110001000100111010101110000110000001011000111100010000010110011000001101110000001100100110001010100001110000000100000110000101100000010110010011101000010100100010001100010110110000000001101001100011101000000110000011111101001011000011110011100100011010000111011010110100010001001000101000001000001101111100001110010001110011100110000000000011001011110000010100110100111011000000101100000000110000010101000000100110000010000100001010001010000110110101000000000001100011010001000101010100000011101111001000000000101010110000000101001000001100100101000100001001110111000010011010110001000000000001010001000010100110010000100111000000110000001100000100000011100111010010011101011001110100011100000001100000101000111100101010000111110100000001010100001110110110011100011110101111001000001010101001010010000110110000101110010011010011000000010010100111000011000000001000010101111101000101010010110110100011000100100000100001000000110001001000010011010001110100110100100001000010110101000001010111011101101010011000000011100000010000010000001110000001000101010001100110000011000100001001100000000100010010010001010011001001101001000000011011000111000011000001000000001000011000001010110010010001011000100000110100",
+  "001000001001101000110101000110010110101111110011000110001010111100001000000010110111100001010110111000111011111100100011100101011001101110111110001101010000000101101000110101000100000111001101000111011000101000011000001000100000000101000000110101111011000100010010011110000000000000010110111110110101000000111010101111000110000001011000111101010000011110011010101001010000001110100110001010100001110100000101000110000101110100010110010011101000111100100110011100011110110000000001101111011011101011000110000011111101101011101011110101100100011010100011001011110100010001001001111100001000001111111000101110011111101011110111000000000011001001010010111000111100111011010000111100000001110000011101000010110100010011000100011000001010100110110101010100010000100011000001000101010010000110101110011100000001101010110001101101001000111100100001001100101111100111000010011011010001000000001001010101000110100111010001100111000001010010001101000101010001101111011110011001011001110100011100110011100010100100111100111010000111100101000001000100001110110110011100011110101111001110101010101001011100000110111010100110010011110011010000010010101110000001000000001011110101110101000111010011100010100011000100100000100001000000110001000010010011010001110100011100100101101010110101000001011111011101101010011010010011110001110110110000001110110101000101010001100110001011001100101011110011000010010010010101110011101101111001011001011011000111001111000011010010001100001000111011100010011001011000100100111110",
+  "101111011111111000111111000010110101101111111111101010111010111111011000000111111101110110110110111111111111111110110011110111111111101111111110001111110110001101100111111111001101111111101101011111011101011001111101111001110111000101001000111110111001001011111010111100110011000000110110101111000111100110111111100111100110010101111101111111010110111010101011101101110010101111101110001111101111110101110111111111110100111111000110010111111111011110100111111100011110111101010011111111011011111111010110110111111111111111111111110011110110010111110011111011011111111011001011111100011010011111111100111111111111111111110111111101001111101100011011011000111111011111110000111110011111110111011101111111110110110011011101111010001011100110111101011101101000100011101101110111010011101011101110011110011111101011111111101101011011111111001101011111101010111111100111111011011011010000111101011111011011100111011111100111010001011111101111011111000001111111011110111111110111110110111110111111111011101101111101111111010011111101101101010101011110110101101100111111111101111110101011101011011100010111111110101100001010111011011111010110101111110111110010011111111110111101111111000111110011010111101111100110111101000100110101001111101111110001111101110110100100111010111111100111010111011001101010101110111011111001111111111010101110111101011111010101111111001011111111111011110111111111011110010101110011101111111111011000111011010111011111100111111011001110101101111011111010111101011000110101111111",
+  "111111011111111101111101011010110111101111111111110011111111101111111010101111111101111110111111111111110110111110110011110111111111111111111111101111110111001111100111111101101001111111111101110111011101011001111101111010111111101111101000111110111001100011011010111110111011010100111101101111000111101100111111111111100110101111110011110111011110111110101111101111110011101111101110101111110111111101110111111110111101011111110111111111111111011110101011111110111111101111011111111111111111111111110110010111111111111111111011111111110111010111100011111011110111111111111011111100111111011111111100111101111111111101110111111111111111101100011111011110111101111011111000111111011101110111011101111111111101010011011111111110101011101100110101111111101110110111101101111111010011101100101100011110111111001101110111111111101111111111101110011011111111111111100111111101111011011010111011011111011101110111011011100111011001011111101111011111010111111011110111111111110110111110111111111111111111111111111111111110110011110101100111110111111111110101101100111111111111111111101100101101111100100111111111111100101011111101011011111111111111111111110111011111101110111101111111001111110011011111101011101110111101110110110111101111101111110011110101111110100000111011111111111111010111110011110011111111111011111011111111111110010110111101011111011001111111011111111110101111111111111101011110011101111111101111111011011101111111110101011111110111111011001111101101011111101011111101011101111111110111",
+  "011111111111101111111111010010111011101111101111110010111110111111111011001111111111111110111110111111111110111110111011111111111111111111111111111111110111001111100111111111101011111111111111111111111101111001111111111010111111101101101000011110111111110111111110011110111011001110111110111111110111100100111111111111111110111111110101110111011111111110111111101111110011111111101110111111111111111101110111111111111101111111111111110111111111111110110111111100111111101111011111111111111111111101110110111111111111111111111011111111110111110111110011111011111111111111111111111111111111011111111101111101111111111111111111111111101111111101011011010110111101111011111000111111011111110111011101111111111101010011111101111110111011101110111111011111111010111111101111110111010011111000111100011110111111001101111111111111101111111111111111011111111111111111110111111111111011111101111111111111111111111111011011100011011001111111101111011111111011111111111111111111110111111111111111111111111111111111111111111110110111110111100111110111111111110111101100111111111111111111101101001101111100000111111110111100101111111000011111110111111111111111111011001111111110111111111111000111110011011111111111101111111101110110111001101111001111111011110101101110110001111011111101101111111111111111111111111111111111111011011111111110011110111101101100011111101111011111111110101111111111011111110111011101111111101111111011011101111111110111011111110111111011101111101101011111101011111101111101111111111111",
+  "011111111111101111111101011010111011101111111111110010111110111111111011001111111111111110111110111111110110111110111011111111111111111111111111111111110111001111100111111111101011111111111111111111111101111001111101111010111011101101101000011110111101110111111010011110111011001100111110111111011111100100111111111111111110111111110101110111011111111110101110101111110011111111101110111111111111111101110111111111111101111111111111110111111111111110110111111110111111101111011111111111111111111101110110111111111111111111111011111111110111110111110011111011110111111111111111111111111111011111111101111101111111111111111111111101101111111101011011010010111101111011111000111111011111110111011101111111111101010011111101111110111011101110111111011111101010111111101101110111010011111000111100011110111111001101111111111111101111111111111111011111111111111111110111111111111011111101111111111111111111111111011011100111011001111111101111011111111011111111111111111111110111111111111111111111111111111111111111111110110011110111100111110111111111110111101100111111111111111111101100001101111100000111111110111100101111111000011111111111111111111111111011001111101110111111111111000111110011011111111111101111111101110110111101101111001111111011110101101110110001111011111101101111111111110111111111111111111111111011011111111110011110111101101100011111111111011111111110101111111111011111110111011101111111101111111011011101111111110111011111110111111011101111101101011111101011111101111101111111111111"
+ ]
+}

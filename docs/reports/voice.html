@@ -1,0 +1,221 @@
+<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>从语音助手答过的话里，找出和新的一句说的是同一件事的那一条</title><style>
+:root{color-scheme:light dark;--bg:#f5f7f9;--card:#fff;--ink:#17212b;--muted:#5a6570;--line:#d4dae0;--ok:#11704a;--bad:#c2371b;--wait:#7b8794}
+@media(prefers-color-scheme:dark){:root{--bg:#12171c;--card:#1a2127;--ink:#e8edf1;--muted:#9aa6b1;--line:#333e48;--ok:#5ec99a;--bad:#ff8f73;--wait:#8895a2}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 -apple-system,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+main{max-width:880px;margin:0 auto;padding:clamp(24px,5vw,52px) 18px 60px}h1{font-size:clamp(23px,4.6vw,32px);line-height:1.35;margin:0 0 8px}h1 span{display:inline-block}
+h2{font-size:19px;margin:38px 0 10px}p{margin:0 0 10px}.muted{color:var(--muted)}.small{font-size:14px}.ok{color:var(--ok)}.bad{color:var(--bad)}.wait{color:var(--muted)}
+.sums{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:22px 0}.sums>div,.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:15px 18px}
+.sums strong{display:block;font-size:20px;line-height:1.4;margin:2px 0 4px}.sums p{margin:0;font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}.chart{position:relative;height:230px;min-width:calc(var(--n)*38px);margin:34px 0 30px}.chart svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.chart polyline{fill:none;stroke:var(--wait);stroke-width:2;vector-effect:non-scaling-stroke}.chart i,.chart b,.chart span,.chart u,.chart em{position:absolute;transform:translate(-50%,-50%)}
+.chart i{width:13px;height:13px;border-radius:50%;background:currentColor;border:2px solid var(--card)}.chart b{margin-top:-20px;padding:0 3px;line-height:1.3;background:var(--card);font-size:13px;font-variant-numeric:tabular-nums}
+.chart span{top:calc(100% + 16px);font-size:13px;color:var(--muted);white-space:nowrap}.chart u{top:50%;height:100%;border-left:1px dashed var(--ink);opacity:.5}.chart em{top:-20px;font-size:13px;font-style:normal;white-space:nowrap}
+details{border-top:1px solid var(--line)}details:first-child{border:0}summary{list-style:none;cursor:pointer;padding:10px 0;display:grid;grid-template-columns:22px minmax(0,1fr) 200px 56px;gap:2px 14px;align-items:center}
+summary::-webkit-details-marker{display:none}summary .n{color:var(--muted)}summary .tag{text-align:right;font-size:14px;font-weight:600;line-height:1.35}summary small{display:block;font-weight:400;font-size:13px;font-variant-numeric:tabular-nums}
+.strip{position:relative;height:24px;display:block}.strip::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px solid var(--line)}.strip u{position:absolute;top:1px;bottom:1px;left:50%;border-left:1px dashed var(--muted)}
+.strip s{position:absolute;top:50%;height:8px;margin-top:-4px;border-radius:4px;background:currentColor;opacity:.42}.strip b{position:absolute;top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:var(--ink)}
+.more{padding:0 0 12px 36px}code,pre{font:13px/1.6 ui-monospace,Menlo,Consolas,monospace}pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:11px 13px;margin:8px 0;max-height:420px;overflow:auto}ul{padding-left:1.2em;margin:0}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}@media(max-width:680px){summary{grid-template-columns:18px minmax(0,1fr) auto;gap:2px 8px}summary .strip{grid-column:2/-1;grid-row:2}.more{padding-left:26px}}
+</style><main><p class=muted>从语音助手答过的话里，找出和新的一句说的是同一件事的那一条</p><h1 class=wait><span>看不出整体有没有变好</span>，<span>要用的话停在第 1 个提交就够了</span></h1><p class='muted'>改前改后的每一版，都换了没见过的题重考，一共用了 2000 道。下面的加减都是百分点，括号里是可信范围。</p><div class=sums><div><span class='small muted'>整体真的变好了吗</span><strong class=wait>看不出</strong><p>正确率从 53.8% 到 52.2%，−1.5（−4.3 至 +1.3）。照这个差距，大约要 10000 道题才分得清</p></div><div><span class='small muted'>哪几处真有用</span><strong>4 个提交里 0 个真有用</strong><p>1 个变差了，3 个看不出</p></div><div><span class='small muted'>停在哪一版就够了</span><strong>第 1 个提交</strong><p>能证明后面 3 个提交最多再好 2.2 个百分点，实际答下来高 0.8。停在这里少 129 行代码</p></div></div><p class=small>取出推荐的那一版，放到新分支 picked 上：</p><pre>git switch -c picked 8143bdb</pre><h2>每一版的正确率</h2><div class='card scroll'><div class=chart style='--n:5'><svg viewBox='0 0 100 100' preserveAspectRatio=none aria-hidden=true><polyline points='10.00,42.62 30.00,45.90 50.00,32.79 70.00,62.30 90.00,67.21'/></svg><u style='left:30.00%'></u><em style='left:30.00%'>停在这里就够了</em><i class=wait style='left:10.00%;top:42.62%'></i><b style='left:10.00%;top:42.62%'>53.8</b><i class=wait style='left:30.00%;top:45.90%'></i><b style='left:30.00%;top:45.90%'>53.5</b><i class=wait style='left:50.00%;top:32.79%'></i><b style='left:50.00%;top:32.79%'>54.4</b><i class=bad style='left:70.00%;top:62.30%'></i><b style='left:70.00%;top:62.30%'>52.5</b><i class=wait style='left:90.00%;top:67.21%'></i><b style='left:90.00%;top:67.21%'>52.2</b><span style='left:10.00%'>改动前</span><span style='left:30.00%'>1</span><span style='left:50.00%'>2</span><span style='left:70.00%'>3</span><span style='left:90.00%'>4</span></div></div><h2>逐个提交看</h2><div class=card><details><summary><span class=n>1</span><span>在字符集合交集前剔除中文停用词和虚词（如“的、我、请、给、在、了、吗”等） <code class=muted>8143bdb</code></span><span class=strip><u></u><s class=wait style='left:10.2%;right:15.9%'></s><b style='left:47.2%'></b></span><span class='tag wait'>看不出<small>−0.2</small></span></summary><div class=more><p class=small>和前一版比：−0.2（−2.8 至 +2.4）。2000 道题里 340 道的得分变了。多写 9 行</p><pre><span class=bad>--- a/agent.py</span>
+<span class=ok>+++ b/agent.py</span>
+@@ -1,13 +1,20 @@
+ &quot;&quot;&quot;从答过的话里，找出和新的一句说的是同一件事的那一条。&quot;&quot;&quot;
+<span class=ok>+</span>
+<span class=ok>+# 高频中文功能字/虚词，几乎不承载意图区分信息，参与匹配会制造噪声</span>
+<span class=ok>+_STOP_CHARS = set(</span>
+<span class=ok>+    &quot;的了吗呢吧啊呀哦嗯哪嘛哈和与及或在是有我你他她它们这那之请&quot;</span>
+<span class=ok>+    &quot;给向将把被让个一不也就都还又很太更最些点要能会可以吗呢&quot;</span>
+<span class=ok>+    &quot;上下里中前后内外到从对为以及但其该此每各多少几两三&quot;</span>
+<span class=ok>+)</span>
+ 
+ 
+ class Search:
+     def __init__(self, known):
+         &quot;&quot;&quot;known 是答过的话，一组中文句子。&quot;&quot;&quot;
+<span class=bad>-        self.known = [set(text) for text in known]</span>
+<span class=ok>+        self.known = [set(text) - _STOP_CHARS for text in known]</span>
+ 
+     def find(self, question):
+         &quot;&quot;&quot;返回最像的那条在 known 里的位置，从 0 数起。&quot;&quot;&quot;
+<span class=bad>-        words = set(question)</span>
+<span class=ok>+        words = set(question) - _STOP_CHARS</span>
+         scores = [len(words &amp; other) for other in self.known]
+         return scores.index(max(scores))</pre></div></details><details><summary><span class=n>2</span><span>把字符集合交集改为允许相近动作词的蕴含式匹配 <code class=muted>a86095b</code></span><span class=strip><u></u><s class=wait style='left:44.0%;right:20.3%'></s><b style='left:61.3%'></b></span><span class='tag wait'>看不出<small>+0.8</small></span></summary><div class=more><p class=small>和前一版比：+0.8（−0.4 至 +2.1）。2000 道题里 70 道的得分变了。照这个差距，大约要 8000 道题才分得清。多写 42 行</p><pre><span class=bad>--- a/agent.py</span>
+<span class=ok>+++ b/agent.py</span>
+@@ -7,14 +7,54 @@
+     &quot;上下里中前后内外到从对为以及但其该此每各多少几两三&quot;
+ )
+ 
+<span class=ok>+# 常见动作/表达归一化：把同一意图下常互换的短词归到同一标记</span>
+<span class=ok>+# 只在实义字符集合中做轻量替换，避免改变句意核心</span>
+<span class=ok>+_CANON_MAP = {</span>
+<span class=ok>+    &quot;调小&quot;: &quot;调&quot;,</span>
+<span class=ok>+    &quot;调低&quot;: &quot;调&quot;,</span>
+<span class=ok>+    &quot;减小&quot;: &quot;调&quot;,</span>
+<span class=ok>+    &quot;降低&quot;: &quot;调&quot;,</span>
+<span class=ok>+    &quot;放大&quot;: &quot;调&quot;,</span>
+<span class=ok>+    &quot;调高&quot;: &quot;调&quot;,</span>
+<span class=ok>+    &quot;显示&quot;: &quot;看&quot;,</span>
+<span class=ok>+    &quot;查看&quot;: &quot;看&quot;,</span>
+<span class=ok>+    &quot;打开&quot;: &quot;看&quot;,</span>
+<span class=ok>+    &quot;发送&quot;: &quot;发&quot;,</span>
+<span class=ok>+    &quot;寄送&quot;: &quot;发&quot;,</span>
+<span class=ok>+    &quot;查找&quot;: &quot;找&quot;,</span>
+<span class=ok>+    &quot;寻找&quot;: &quot;找&quot;,</span>
+<span class=ok>+    &quot;搜索&quot;: &quot;找&quot;,</span>
+<span class=ok>+    &quot;设置&quot;: &quot;定&quot;,</span>
+<span class=ok>+    &quot;设定&quot;: &quot;定&quot;,</span>
+<span class=ok>+    &quot;预定&quot;: &quot;定&quot;,</span>
+<span class=ok>+    &quot;预订&quot;: &quot;定&quot;,</span>
+<span class=ok>+    &quot;告诉&quot;: &quot;说&quot;,</span>
+<span class=ok>+    &quot;告知&quot;: &quot;说&quot;,</span>
+<span class=ok>+    &quot;提醒&quot;: &quot;提醒&quot;,</span>
+<span class=ok>+    &quot;闹钟&quot;: &quot;闹钟&quot;,</span>
+<span class=ok>+    &quot;订闹钟&quot;: &quot;闹钟&quot;,</span>
+<span class=ok>+    &quot;定闹钟&quot;: &quot;闹钟&quot;,</span>
+<span class=ok>+    &quot;电子邮件&quot;: &quot;邮件&quot;,</span>
+<span class=ok>+    &quot;电邮&quot;: &quot;邮件&quot;,</span>
+<span class=ok>+    &quot;mail&quot;: &quot;邮件&quot;,</span>
+<span class=ok>+}</span>
+<span class=ok>+</span>
+<span class=ok>+</span>
+<span class=ok>+def _canon(text):</span>
+<span class=ok>+    &quot;&quot;&quot;把常见同义短词归一，再返回去掉停用词后的字符集合。&quot;&quot;&quot;</span>
+<span class=ok>+    for src, dst in _CANON_MAP.items():</span>
+<span class=ok>+        if src in text:</span>
+<span class=ok>+            text = text.replace(src, dst)</span>
+<span class=ok>+    return set(text) - _STOP_CHARS</span>
+<span class=ok>+</span>
+ 
+ class Search:
+     def __init__(self, known):
+         &quot;&quot;&quot;known 是答过的话，一组中文句子。&quot;&quot;&quot;
+<span class=bad>-        self.known = [set(text) - _STOP_CHARS for text in known]</span>
+<span class=ok>+        self.known = [_canon(text) for text in known]</span>
+ 
+     def find(self, question):
+         &quot;&quot;&quot;返回最像的那条在 known 里的位置，从 0 数起。&quot;&quot;&quot;
+<span class=bad>-        words = set(question) - _STOP_CHARS</span>
+<span class=ok>+        words = _canon(question)</span>
+         scores = [len(words &amp; other) for other in self.known]
+         return scores.index(max(scores))</pre></div></details><details><summary><span class=n>3</span><span>把“去停用词后的字集合”匹配前先对中文做极简的“近义句式词表”归一化并扩展常见口语别名（如“下周/下次/下一个/接下来” <code class=muted>75fcca6</code></span><span class=strip><u></u><s class=bad style='left:0.0%;right:52.2%'></s><b style='left:24.5%'></b></span><span class='tag bad'>变差了<small>−1.8</small></span></summary><div class=more><p class=small>和前一版比：−1.8（−3.5 至 −0.2）。2000 道题里 136 道的得分变了。多写 61 行</p><pre><span class=bad>--- a/agent.py</span>
+<span class=ok>+++ b/agent.py</span>
+@@ -39,9 +39,70 @@
+     &quot;mail&quot;: &quot;邮件&quot;,
+ }
+ 
+<span class=ok>+# 新增：极简同义短语归一化。错例中常见“换一种问法”但意图相同，</span>
+<span class=ok>+# 例如“位置/地点/地址/城市/哪里”“下周/下次/下一个/接下来”等，</span>
+<span class=ok>+# 统一到同一提示词后，可以让共享的意图线索词真正对齐。</span>
+<span class=ok>+_PHRASE_ALIASES = {</span>
+<span class=ok>+    &quot;下周&quot;: &quot;时间&quot;,</span>
+<span class=ok>+    &quot;下次&quot;: &quot;时间&quot;,</span>
+<span class=ok>+    &quot;下一个&quot;: &quot;时间&quot;,</span>
+<span class=ok>+    &quot;接下来&quot;: &quot;时间&quot;,</span>
+<span class=ok>+    &quot;什么时候&quot;: &quot;时间&quot;,</span>
+<span class=ok>+    &quot;几点&quot;: &quot;时间&quot;,</span>
+<span class=ok>+    &quot;下午&quot;: &quot;时间&quot;,</span>
+<span class=ok>+    &quot;今天&quot;: &quot;时间&quot;,</span>
+<span class=ok>+    &quot;每周&quot;: &quot;周期&quot;,</span>
+<span class=ok>+    &quot;计划&quot;: &quot;周期&quot;,</span>
+<span class=ok>+    &quot;位置&quot;: &quot;地点&quot;,</span>
+<span class=ok>+    &quot;地点&quot;: &quot;地点&quot;,</span>
+<span class=ok>+    &quot;地址&quot;: &quot;地点&quot;,</span>
+<span class=ok>+    &quot;哪里&quot;: &quot;地点&quot;,</span>
+<span class=ok>+    &quot;哪儿&quot;: &quot;地点&quot;,</span>
+<span class=ok>+    &quot;城市&quot;: &quot;地点&quot;,</span>
+<span class=ok>+    &quot;家乡&quot;: &quot;地点&quot;,</span>
+<span class=ok>+    &quot;公寓&quot;: &quot;地点&quot;,</span>
+<span class=ok>+    &quot;动物园&quot;: &quot;地点&quot;,</span>
+<span class=ok>+    &quot;市场&quot;: &quot;地点&quot;,</span>
+<span class=ok>+    &quot;公园&quot;: &quot;地点&quot;,</span>
+<span class=ok>+    &quot;做&quot;: &quot;做&quot;,</span>
+<span class=ok>+    &quot;怎么做&quot;: &quot;做&quot;,</span>
+<span class=ok>+    &quot;如何做&quot;: &quot;做&quot;,</span>
+<span class=ok>+    &quot;告诉&quot;: &quot;说&quot;,</span>
+<span class=ok>+    &quot;说&quot;: &quot;说&quot;,</span>
+<span class=ok>+    &quot;获得&quot;: &quot;得&quot;,</span>
+<span class=ok>+    &quot;得到&quot;: &quot;得&quot;,</span>
+<span class=ok>+    &quot;获奖&quot;: &quot;得&quot;,</span>
+<span class=ok>+    &quot;奖项&quot;: &quot;得&quot;,</span>
+<span class=ok>+    &quot;去&quot;: &quot;行&quot;,</span>
+<span class=ok>+    &quot;旅行&quot;: &quot;行&quot;,</span>
+<span class=ok>+    &quot;发生&quot;: &quot;事&quot;,</span>
+<span class=ok>+    &quot;事情&quot;: &quot;事&quot;,</span>
+<span class=ok>+    &quot;事项&quot;: &quot;事&quot;,</span>
+<span class=ok>+    &quot;音量&quot;: &quot;声&quot;,</span>
+<span class=ok>+    &quot;声音&quot;: &quot;声&quot;,</span>
+<span class=ok>+    &quot;音箱&quot;: &quot;声&quot;,</span>
+<span class=ok>+    &quot;喇叭&quot;: &quot;声&quot;,</span>
+<span class=ok>+    &quot;灯光&quot;: &quot;灯&quot;,</span>
+<span class=ok>+    &quot;百分比&quot;: &quot;灯&quot;,</span>
+<span class=ok>+    &quot;颜色&quot;: &quot;灯&quot;,</span>
+<span class=ok>+    &quot;蓝色&quot;: &quot;灯&quot;,</span>
+<span class=ok>+    &quot;页面&quot;: &quot;面&quot;,</span>
+<span class=ok>+    &quot;界面&quot;: &quot;面&quot;,</span>
+<span class=ok>+    &quot;设置&quot;: &quot;定&quot;,</span>
+<span class=ok>+    &quot;闹钟&quot;: &quot;钟&quot;,</span>
+<span class=ok>+    &quot;提醒&quot;: &quot;钟&quot;,</span>
+<span class=ok>+    &quot;邮件&quot;: &quot;信&quot;,</span>
+<span class=ok>+    &quot;电子邮件&quot;: &quot;信&quot;,</span>
+<span class=ok>+    &quot;发&quot;: &quot;发&quot;,</span>
+<span class=ok>+    &quot;找&quot;: &quot;找&quot;,</span>
+<span class=ok>+}</span>
+ 
+ def _canon(text):
+     &quot;&quot;&quot;把常见同义短词归一，再返回去掉停用词后的字符集合。&quot;&quot;&quot;
+<span class=ok>+    # 先做短语归一：长的先替换，避免短词覆盖</span>
+<span class=ok>+    for src in sorted(_PHRASE_ALIASES, key=len, reverse=True):</span>
+<span class=ok>+        if src in text:</span>
+<span class=ok>+            text = text.replace(src, _PHRASE_ALIASES[src])</span>
+     for src, dst in _CANON_MAP.items():
+         if src in text:
+             text = text.replace(src, dst)</pre></div></details><details><summary><span class=n>4</span><span>加入“偏旁/部首级”的同义归并，把机器人名、国名、地名等常见音译/专有名词与通用类别词映射到同一标记（如“鹿晗/本杰明/ <code class=muted>0ca96e4</code></span><span class=strip><u></u><s class=wait style='left:34.1%;right:43.8%'></s><b style='left:45.7%'></b></span><span class='tag wait'>看不出<small>−0.3</small></span></summary><div class=more><p class=small>和前一版比：−0.3（−1.1 至 +0.4）。2000 道题里 20 道的得分变了。照这个差距，大约要 20000 道题才分得清。多写 29 行</p><pre><span class=bad>--- a/agent.py</span>
+<span class=ok>+++ b/agent.py</span>
+@@ -39,7 +39,7 @@
+     &quot;mail&quot;: &quot;邮件&quot;,
+ }
+ 
+<span class=bad>-# 新增：极简同义短语归一化。错例中常见“换一种问法”但意图相同，</span>
+<span class=ok>+# 极简同义短语归一化。错例中常见“换一种问法”但意图相同，</span>
+ # 例如“位置/地点/地址/城市/哪里”“下周/下次/下一个/接下来”等，
+ # 统一到同一提示词后，可以让共享的意图线索词真正对齐。
+ _PHRASE_ALIASES = {
+@@ -97,9 +97,35 @@
+     &quot;找&quot;: &quot;找&quot;,
+ }
+ 
+<span class=ok>+# 新增：专有名词/实体骨架归一。很多错例的意图只由“问法”决定，</span>
+<span class=ok>+# 具体人名、国名、城市名、菜品名等在意图层面是占位实体；</span>
+<span class=ok>+# 把常见实体统一到“实体”标记，可避免实体的汉字淹没真正共享的问法字。</span>
+<span class=ok>+_ENTITY_ALIASES = {</span>
+<span class=ok>+    &quot;莫斯科大剧院&quot;: &quot;实体&quot;,</span>
+<span class=ok>+    &quot;莫斯科&quot;: &quot;实体&quot;,</span>
+<span class=ok>+    &quot;印度&quot;: &quot;实体&quot;,</span>
+<span class=ok>+    &quot;鹿晗&quot;: &quot;实体&quot;,</span>
+<span class=ok>+    &quot;本杰明&quot;: &quot;实体&quot;,</span>
+<span class=ok>+    &quot;富兰克林&quot;: &quot;实体&quot;,</span>
+<span class=ok>+    &quot;梅梅&quot;: &quot;实体&quot;,</span>
+<span class=ok>+    &quot;sjobs&quot;: &quot;实体&quot;,</span>
+<span class=ok>+    &quot;apple&quot;: &quot;实体&quot;,</span>
+<span class=ok>+    &quot;墨西哥卷饼&quot;: &quot;实体&quot;,</span>
+<span class=ok>+    &quot;意大利肉汁烩饭&quot;: &quot;实体&quot;,</span>
+<span class=ok>+    &quot;意大利&quot;: &quot;实体&quot;,</span>
+<span class=ok>+    &quot;北京&quot;: &quot;实体&quot;,</span>
+<span class=ok>+    &quot;跳蚤市场&quot;: &quot;实体&quot;,</span>
+<span class=ok>+    &quot;妈妈&quot;: &quot;实体&quot;,</span>
+<span class=ok>+    &quot;姐妹&quot;: &quot;实体&quot;,</span>
+<span class=ok>+}</span>
+<span class=ok>+</span>
+ def _canon(text):
+<span class=bad>-    &quot;&quot;&quot;把常见同义短词归一，再返回去掉停用词后的字符集合。&quot;&quot;&quot;</span>
+<span class=bad>-    # 先做短语归一：长的先替换，避免短词覆盖</span>
+<span class=ok>+    &quot;&quot;&quot;把常见同义短词与专有实体归一，再返回去掉停用词后的字符集合。&quot;&quot;&quot;</span>
+<span class=ok>+    # 先做实体归一，长的先替换，避免短词覆盖</span>
+<span class=ok>+    for src in sorted(_ENTITY_ALIASES, key=len, reverse=True):</span>
+<span class=ok>+        if src in text:</span>
+<span class=ok>+            text = text.replace(src, _ENTITY_ALIASES[src])</span>
+<span class=ok>+    # 再做短语归一：长的先替换，避免短词覆盖</span>
+     for src in sorted(_PHRASE_ALIASES, key=len, reverse=True):
+         if src in text:
+             text = text.replace(src, _PHRASE_ALIASES[src])</pre></div></details></div><p class='small muted' style='margin-top:10px'>虚线是没有变化，圆点是实际差多少，色条是可信范围。点开看改了什么。</p><h2>怎么看这份报告</h2><p class='small muted'>以上判断和范围同时都对的把握是 95%。<br>看不出：分不清是变好还是碰巧，不等于没用。题越多，分得越清。<br>由 <a href='https://github.com/hydrogenccc/research-loop'>Research Loop</a> 生成。</p></main></html>

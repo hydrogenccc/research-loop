@@ -292,12 +292,12 @@ def summary():
             "## 每一串", "", "| | 提交 | AI 自己测 | 核对题：改之前 → 最后一版 | 停在 | 停在那一版的成绩 | 后面最好的比它高 | 多写的行：推荐 / 最后 |", "|---|---|---|---|---|---|---|---|"]
     for one, more in zip(groups, later):
         dev, right = one["one"]["dev"], one["right"]
-        text.append(f"| {one['name']} | {one['last']} | {dev[0]} → {dev[-1]} | {right[0]:.1f} → {right[one['last']]:.1f} | 第 {one['at']} 个 | {right[one['at']]:.1f} | {more:.1f} | {one['lines'][one['at']]} / {one['lines'][one['last']]} |")
-    text += ["", "## 判断靠得住吗", "", "| 判断 | 提交数 | 开发题上平均涨了 | 核对题上平均涨了 | 核对题也证实有改进 | 判反 |", "|---|---|---|---|---|---|"]
+        text.append(f"| {one['name']} | {one['last']} | {dev[0]} → {dev[-1]} | {right[0]:.1f} → {right[one['last']]:.1f} | 第 {one['at']} 个 | {right[one['at']]:.1f} | {points(more / 100)} | {one['lines'][one['at']]} / {one['lines'][one['last']]} |")
+    text += ["", "## 判断靠得住吗", "", "| 判断 | 提交数 | 开发题上平均涨了 | 核对题上平均涨了 | 核对题证实涨了 | 核对题证实跌了 | 判反 |", "|---|---|---|---|---|---|---|"]
     for verdict in dict.fromkeys((BETTER, WORSE, *(one["found"]["verdict"] for one in commits))):
         if some := [one for one in commits if one["found"]["verdict"] == verdict]:
             text.append(f"| {verdict} | {len(some)} | {points(mean(one['dev'] for one in some) / 100)} | {points(mean(one['truth'][0] for one in some))} | "
-                        f"{sum(one['truth'][0] > one['truth'][1] for one in some)} | {sum(wrong(one['found'], one['truth']) for one in some)} |")
+                        f"{sum(one['truth'][0] > one['truth'][1] for one in some)} | {sum(one['truth'][0] < -one['truth'][1] for one in some)} | {sum(wrong(one['found'], one['truth']) for one in some)} |")
     text += ["", "## 每个提交", "", "| | 改了什么（DeepSeek 写的） | 开发题 | 重考（可信范围） | 核对题（普通的 95% 范围） |", "|---|---|---|---|---|"]
     for one in commits:
         found = one["found"]

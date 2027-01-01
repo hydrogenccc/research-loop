@@ -49,6 +49,7 @@ class AnswerTest(unittest.TestCase):
     def test_the_headline_says_what_to_do(self):
         better, same = Found(BETTER, .08, .05, .11, 500, 60), Found(UNSURE, .01, -.01, .03, 500, 60)
         for whole, at, said in ((better, 2, "整体真的变好了"), (better, 1, "整体真的变好了，停在第 1 个提交就够了"), (same, 0, "看不出整体有没有变好，不建议合并"),
+                                (same, 1, "看不出整体有没有变好，要用的话停在第 1 个提交就够了"),
                                 (same, 2, "看不出整体有没有变好"), (Found(WORSE, -.1, -.2, -.05, 500, 60), 0, "整体变差了，不建议合并")):
             with self.subTest(said):
                 found = report(version(1, BETTER), version(2, UNSURE), whole=whole, stop=Stop(at))

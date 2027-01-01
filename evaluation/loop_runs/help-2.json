@@ -1,0 +1,203 @@
+{
+ "task": "help",
+ "rep": 2,
+ "day": "2027-01-02",
+ "paid": 0.115,
+ "dev": [
+  20,
+  82,
+  83
+ ],
+ "ideas": [
+  {
+   "idea": "将词袋集合匹配改为 TF-IDF 余弦相似度，让稀有且区分度高的词（如 Chrome、Bookings、Pinterest）权重更高，从而提升标题/正文关键词的检索准确性。",
+   "dev": 82,
+   "kept": true,
+   "error": ""
+  },
+  {
+   "idea": "对问题中的疑问词和常见功能填充词（how/can/i/my/wix/site 等）设置极低权重，并把标题词权重从2提高到3，避免通用词淹没『freeze/menu』『marquee/text』等真正区分文档的内容词，从而更精准匹配标题与正文关键词。",
+   "dev": 80,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "将标题和正文的词频改为次线性归一化（标题词频取 1+log(tf)，正文取 1+log(tf)，并稍微提高标题基础权重），因为检索目标多是短标题与问题高度重合，而长正文中关键词可能重复多次导致余弦向量被正文稀释，次线性归一化可减少重复词过度主导、让标题和正文中的关键术语更均衡地贡献相似度。",
+   "dev": 80,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "对文档词频使用次线性亚线性缩放，并对查询词频按是否重复做轻度降权，避免长帮助文中重复词造成向量范数过大、同时保留问题中真正关键术语的相对差异。",
+   "dev": 80,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "在计算文档向量时对正文中的词按出现位置做指数衰减（靠前更重、靠后更轻），因为帮助文章的标题和开头段落通常直接概括主题，而长正文后半段常含无关内容，衰减可放大核心语句的区分作用、减少长尾噪声对余弦相似度的稀释。",
+   "dev": 80,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "将查询中与标题完全匹配的相邻二元词组作为额外加权特征，因为短帮助标题常直接对应问题里的固定短语（如“mobile menu”“Get Files to Dropbox”），可增强精确主题匹配并压过只共享单词的干扰文档。",
+   "dev": 63,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "将绝对 IDF 权重改为基于 BM25 文档长度归一化的词权重并对查询中多次出现的词做去重，减少长文档因包含大量稀有词而在余弦归一化后稀释标题关键词的影响。",
+   "dev": 82,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "把标题的每个词作为单独的文档字段建立一条轻量加权向量（标题权重基线从 2.0 提高到 3.0 与正文分开归一化后再相加），因为错误样例中正确文章的标题往往直接包含问题的关键词（mobile menu、text marquee、product categories 等），而正文中的大量通用词稀释了余弦相似度。",
+   "dev": 81,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "把查询改为基于相邻词二元组（bigram）的 TF-IDF 向量并与单词向量相加，因为错误样例多为固定短语（如 mobile menu、text marquee、Get Files to Dropbox、Customer Care），二元组能提升精确主题短语的匹配并压过只共享单词的干扰文档。",
+   "dev": 81,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "加入基于词形原型的英文轻度词干化（去常见复数/过去式/进行时后缀），因为帮助标题常用 create/category 等原形而提问常用 creating/categories，命中同一词可提升关键词重合度；对已共享词干的多词再以原词匹配区分，避免过度合并。",
+   "dev": 82,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "在余弦相似度之外叠加标题精确匹配项的数量加成（统计问题词与文章标题词的交集大小，加一个较小的常数），因为错误样例中正确文章的标题往往直接重复问题里的关键主题词（如 mobile menu、text marquee、Get Files to Dropbox、Customer Care），而长正文中的通用词会稀释余弦分数；用标题交集数作为轻量排序信号，可在不改变词袋向量的前提下把标题高度相关的文档排到前面。",
+   "dev": 83,
+   "kept": true,
+   "error": ""
+  },
+  {
+   "idea": "加入只针对文档标题的字符 n-gram（词干化的前缀/后缀模糊匹配）相似度作为小权重，因为许多错误样例的标题与问题存在词形或表述差异（customize/customizing、add/adding、language/languages、send/sending），字符 n-gram 能捕获这些近似词而词袋完全匹配失效。",
+   "dev": 83,
+   "kept": false,
+   "error": ""
+  }
+ ],
+ "chain": [
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        self.known = [set(text.split()) for text in known]\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        words = set(question.split())\n        scores = [len(words & other) for other in self.known]\n        return scores.index(max(scores))\n",
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\nimport math\nimport re\n\n\n_TOKEN_RE = re.compile(r\"[a-z0-9]+\")\n\n\ndef _tokens(text):\n    return _TOKEN_RE.findall(text.lower())\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        self.docs = []\n        for text in known:\n            lines = text.split(\"\\n\", 1)\n            title = lines[0]\n            body = lines[1] if len(lines) > 1 else \"\"\n            self.docs.append((_tokens(title), _tokens(body)))\n\n        n = len(self.docs)\n        df = {}\n        for title_tokens, body_tokens in self.docs:\n            for token in set(title_tokens) | set(body_tokens):\n                df[token] = df.get(token, 0) + 1\n\n        self.idf = {\n            token: math.log((n + 1.0) / (count + 1.0)) + 1.0\n            for token, count in df.items()\n        }\n\n        self.doc_vectors = []\n        for title_tokens, body_tokens in self.docs:\n            self.doc_vectors.append(self._vector(title_tokens, body_tokens))\n\n    def _vector(self, title_tokens, body_tokens):\n        weights = {}\n        for token in title_tokens:\n            weights[token] = weights.get(token, 0.0) + 2.0 * self.idf.get(token, 0.0)\n        for token in body_tokens:\n            weights[token] = weights.get(token, 0.0) + 1.0 * self.idf.get(token, 0.0)\n\n        norm = math.sqrt(sum(value * value for value in weights.values()))\n        if norm == 0.0:\n            return {}, 0.0\n        return weights, norm\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        query_tokens = _tokens(question)\n        query_weights = {}\n        for token in query_tokens:\n            query_weights[token] = query_weights.get(token, 0.0) + self.idf.get(token, 1.0)\n\n        query_norm = math.sqrt(sum(value * value for value in query_weights.values()))\n        if query_norm == 0.0:\n            return 0\n\n        best_index = 0\n        best_score = -1.0\n        for index, (weights, norm) in enumerate(self.doc_vectors):\n            if norm == 0.0:\n                continue\n            score = sum(\n                value * weights.get(token, 0.0)\n                for token, value in query_weights.items()\n            )\n            score /= query_norm * norm\n            if score > best_score:\n                best_score = score\n                best_index = index\n\n        return best_index\n",
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\nimport math\nimport re\n\n\n_TOKEN_RE = re.compile(r\"[a-z0-9]+\")\n\n\ndef _tokens(text):\n    return _TOKEN_RE.findall(text.lower())\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        self.docs = []\n        for text in known:\n            lines = text.split(\"\\n\", 1)\n            title = lines[0]\n            body = lines[1] if len(lines) > 1 else \"\"\n            self.docs.append((_tokens(title), _tokens(body)))\n\n        n = len(self.docs)\n        df = {}\n        for title_tokens, body_tokens in self.docs:\n            for token in set(title_tokens) | set(body_tokens):\n                df[token] = df.get(token, 0) + 1\n\n        self.idf = {\n            token: math.log((n + 1.0) / (count + 1.0)) + 1.0\n            for token, count in df.items()\n        }\n\n        self.doc_vectors = []\n        self.title_sets = []\n        for title_tokens, body_tokens in self.docs:\n            self.doc_vectors.append(self._vector(title_tokens, body_tokens))\n            self.title_sets.append(set(title_tokens))\n\n    def _vector(self, title_tokens, body_tokens):\n        weights = {}\n        for token in title_tokens:\n            weights[token] = weights.get(token, 0.0) + 2.0 * self.idf.get(token, 0.0)\n        for token in body_tokens:\n            weights[token] = weights.get(token, 0.0) + 1.0 * self.idf.get(token, 0.0)\n\n        norm = math.sqrt(sum(value * value for value in weights.values()))\n        if norm == 0.0:\n            return {}, 0.0\n        return weights, norm\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        query_tokens = _tokens(question)\n        query_weights = {}\n        for token in query_tokens:\n            query_weights[token] = query_weights.get(token, 0.0) + self.idf.get(token, 1.0)\n\n        query_norm = math.sqrt(sum(value * value for value in query_weights.values()))\n        if query_norm == 0.0:\n            return 0\n\n        query_set = set(query_tokens)\n\n        best_index = 0\n        best_score = -1.0\n        for index, (weights, norm) in enumerate(self.doc_vectors):\n            if norm == 0.0:\n                continue\n            score = sum(\n                value * weights.get(token, 0.0)\n                for token, value in query_weights.items()\n            )\n            score /= query_norm * norm\n            overlap = len(query_set & self.title_sets[index])\n            score += 0.01 * overlap\n            if score > best_score:\n                best_score = score\n                best_index = index\n\n        return best_index\n"
+ ],
+ "report": {
+  "goal": "从帮助文章里，找出能回答客户提问的那一篇",
+  "metric": "正确率",
+  "versions": [
+   {
+    "commit": "3b09d78af2bb",
+    "title": "改动之前",
+    "versus": null,
+    "found": {
+     "verdict": "",
+     "diff": 0.0,
+     "low": -1.0,
+     "high": 1.0,
+     "items": 0,
+     "changed": 0,
+     "error": ""
+    },
+    "right": 0.19,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 0,
+    "slips": ""
+   },
+   {
+    "commit": "96589cf",
+    "title": "将词袋集合匹配改为 TF-IDF 余弦相似度",
+    "versus": 0,
+    "found": {
+     "verdict": "真有用",
+     "diff": 0.5768025078369906,
+     "low": 0.5073382977469405,
+     "high": 0.6430829762654917,
+     "items": 957,
+     "changed": 598,
+     "error": ""
+    },
+    "right": 0.7668025078369907,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 67,
+    "slips": ""
+   },
+   {
+    "commit": "b33e6a2",
+    "title": "在余弦相似度之外叠加标题精确匹配项的数量加成（统计问题词与文章标题词的交集大小，加一个较小的常数）",
+    "versus": 1,
+    "found": {
+     "verdict": "真有用",
+     "diff": 0.025078369905956112,
+     "low": 0.0019686551392383254,
+     "high": 0.05024772498347395,
+     "items": 957,
+     "changed": 34,
+     "error": ""
+    },
+    "right": 0.7792857142857144,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 6,
+    "slips": ""
+   }
+  ],
+  "last": 2,
+  "whole": {
+   "verdict": "真有用",
+   "diff": 0.5892857142857143,
+   "low": 0.5489867970746738,
+   "high": 0.6272260401729001,
+   "items": 1400,
+   "changed": 897,
+   "error": ""
+  },
+  "stop": {
+   "at": 2,
+   "most": 0.0,
+   "gap": 0.0,
+   "risk": 0.05798688915853342,
+   "sure": false
+  },
+  "margin": 0.03,
+  "attempt": 1,
+  "questions": 1400,
+  "fewer": 0,
+  "dearer": null,
+  "spent": 0.0,
+  "notes": [],
+  "require": "",
+  "passed": null,
+  "history": "<!-- research-loop-history {\"asked\": [\"000473509812ba6c\", \"0060acc18efedf01\", \"0096e68da41a5906\", \"009f65d1be991a1f\", \"00d268f92b575294\", \"00f7bb9f31e9ab63\", \"013e80eb3e82e15b\", \"0149a1a065b6f201\", \"017b0c24ee32ebb0\", \"01a1602d8e81dfbb\", \"01a7a212f936c137\", \"01e725a8c63e5d7d\", \"01e9497e3320fa86\", \"01f88e8778b21fc5\", \"01fa126d9c6cc872\", \"025388cdedf7f55b\", \"0269d5cf93aa2772\", \"0274b74fca2ecd9b\", \"0275bcc40e770773\", \"02e8914e10b680a8\", \"031bb157523c5519\", \"034c7487b3df8857\", \"035a9ddc6c101603\", \"0379fdf1d30870d7\", \"037c10b62eb93d3a\", \"042182db048b48f4\", \"049b66dd62456aef\", \"04b1430e57123ebf\", \"04fad8fa17205b50\", \"050262b0bed8bbbb\", \"057fc37454ce8177\", \"05871cd899611924\"], \"audits\": [[\"68841ccadb40fe2c\", 1]]} -->",
+  "answers": [
+   {
+    "question": "整体真的变好了吗",
+    "answer": "真的变好了",
+    "detail": "正确率从 19.0% 到 77.9%，+58.9（+54.9 至 +62.7）"
+   },
+   {
+    "question": "哪几处真有用",
+    "answer": "2 个提交里 2 个真有用",
+    "detail": ""
+   },
+   {
+    "question": "停在哪一版就够了",
+    "answer": "第 2 个提交，也就是最后一版",
+    "detail": "再往前一版，可能差到 5.8 个百分点。题再多些，也许能停得更早"
+   }
+  ],
+  "take": ""
+ },
+ "truth": [
+  "000100110000010000101000100000000100100000000010001011101000010000010000110000100000000000000100000000000000011000000000010000001010000010001000000000010000000100100000010010010101100110010000100010100010001000000000010001000000001000000101000000000110001000000010001100100010010001100000100000010010000010100000000000101000101000010000100101000101010011000000000000001000000000000000001100000000000010000001011010101010101000000000010000010100100001100100000000000010000010100011000000000000110100000000010000010010010011001001100001100001100001000000000000000000000000001011100000100010000100100100000000000000000000000001001000000001000000000000110000001000000100101111000001000100001011000000000000010000000000000000001010001000000000000100001001000000001001000000000010010001001000000001001000001000010000111100010000101100011000110100000000000100110000000001100000000000001100000010000000000000001010000100011000001000010000000110100000110000010100010000100000000000000100010000000000100000001010000000001100100001000101000100000100010000001001000000000100010010000000010110000100000000000001100000000010000100000001000000001000000000010000000010010000000000011010100000010000000100001000000000000000000000001101100110000001000000000000000001110001010000000001100000000000010011010000100100010001000000000000000000000000100000000100000000010010010000110000000000010000000000000000000000001100010000001000000000001001000000001101000000000000011000000000000001000010000010000010000010010010000010",
+  "100110111111111111111101101111111110110010111111011111111111111111001101100011110101111001101111111111101011011110111111110111011111111011111101110111111111110111011011011111011111111111111101001111101011111111011111111011110100101110111100100110111101011111001011100011011011111101110111111100111100111111111101101100101111111111101111111101111100111111001111011001111011010110110011101111101100111110111111011010101011111011100111011000111111110111011100000111111111111110101111010111110111111001011011111111000110111111111111110011101000111101111101111111011011100111011111111111110110101001111101101111110111111110011111101111101111011110110011111000111101111111110111110111110101000111111001101001000111111111011111001010111110111101100110111001101100111101111001010111111010101110111100011111100110110111111111011100011111011110111111110100011110011111101110010101110101001111110111111111101111001111101111111101101110011110110110110001111011011111101100101111111111011111111011110110011111111110111011010111101011010111010110110111101111111100010111011101100111110101011010011110111100101111001111101110011111010101110110001111101111010111111011100101101101100011111101011101111110011110010101110111111111100111111110100001011101111101011101111001011011111110110111111111111111110001111011011100111111001111011000111111110111101111111010011110110111110011010111011101111111100011111010110111111011111011110110011110101100011110111100101011111110111111110111110011111111111011111110110111111110",
+  "110110111111111111111101101111111110110010111111011111111110111111101101100011110101111001111111111111101011011110111111110111111111111011111101110111111111110011011011011111011111111111111101001111101111111111111111111011110110001110111110100110111101011110001011100111011011111101111111111100111100111111111101101100101111111111101111111101111100111111001111011001111011010110110011101111101100111110111111011010101011111011100111011000111111110110111101000111111111111111101111010111110111111001011111111111000110111110111111110011101101111101111101111111011011100111011111111111110110101001111101101111110111111110011111101111101111011110110011111000111101111111110111110111110101000110111001111001000111111111111111101010111110111101110100111001101100111101111001010111111010101111111100011110110110110111111111011101010111011110111111111100011110011111101110010101110101001011110111111111101111011111101111111101001110111110110110110011111011001111101100111111111111011111111011110110011111111110111111010111101011010111010110110111101110111100010111011101110111110101011010011110111100101111001111101110011111010101110110001111101111010111111011110101101101100111111101011100111110011110010001110111111111100111111110110011111101111101011101111101011011111110110111111111111111110001111111011100111111101111011101111111110111111111111110011110110111110011010111011101111111110011111010110111111011111011110111011110101101011110111110101011111110111111110111110011111111111011111111110111111110"
+ ]
+}

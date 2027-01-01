@@ -1,0 +1,313 @@
+{
+ "task": "help",
+ "rep": 3,
+ "day": "2027-01-02",
+ "paid": 0.207,
+ "dev": [
+  23,
+  72,
+  73,
+  76,
+  78,
+  81,
+  84,
+  85
+ ],
+ "ideas": [
+  {
+   "idea": "将词袋集合改为 TF-IDF 余弦相似度，降低“How/Wix/can”等高频词权重并保留标题词频优势，使专业术语更能决定相似文章。",
+   "dev": 72,
+   "kept": true,
+   "error": ""
+  },
+  {
+   "idea": "在计算文档向量和查询向量前，为标题行单独加权并重复计入标题词，因为错例中正确文章的标题通常直接包含提问关键词，而正文可能重复较多干扰词。",
+   "dev": 72,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "把标题行单独作为字段与正文分别建 TF-IDF 余弦并做加权相加，因为错例的正确文章标题与提问措辞高度重合，而正文干扰词较多；单独建模可避免标题信号被正文稀释。",
+   "dev": 73,
+   "kept": true,
+   "error": ""
+  },
+  {
+   "idea": "给查询中未在全体文档出现过的词增加固定低权重向量维度（未知词仍参与余弦），让含未登录专业词的长标题文章获得匹配加分，因为错例问题与标题常共享“Prominent/Video”等稀有或未在语料出现的词而当前被忽略。",
+   "dev": 76,
+   "kept": true,
+   "error": ""
+  },
+  {
+   "idea": "将未知词改为按“查询/文档共同未登录词”做近义字面匹配，而不是给所有未登录词统一加分，因为错例中的正确标题常含问题里的未登录专有词，但统一未知维度会把无关文档也一起抬高。",
+   "dev": 76,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "在查询词袋中把常见的疑问引导词（如how、can、my、in等）降权为0.25，因为这些词在几乎所有提问里都出现却对区分帮助文章没有帮助；降低其权重可让标题和正文中的专业内容词主导余弦相似度，从而改善对具体功能的匹配。",
+   "dev": 78,
+   "kept": true,
+   "error": ""
+  },
+  {
+   "idea": "在查询里对“Wix”这类几乎每篇文章标题都出现、但问题里几乎必带的品牌词做文档频率自动降权，因为它对区分帮助文章没有作用，却会在余弦中抬高所有含 Wix 的标题并稀释真正功能词，自动按 IDF 或词频识别比手工停用词更稳。",
+   "dev": 0,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "将英文查询按常见屈折变化做简单词干归一化（统一去复数/过去式/现在分词后缀，如 members→member、tagging→tag、reports→report），因为错例中问题与标题常只有词形差异（forum member/post、tag/tagging、installment/installments），当前词袋把这些当成不同词而丢失匹配信号。",
+   "dev": 81,
+   "kept": true,
+   "error": ""
+  },
+  {
+   "idea": "在余弦相似度上加入词项覆盖率（query 词在文档中命中的加权比例）作为小权重混合分，因为错例中正确文章往往覆盖提问的多数内容词（如 duplicating、members、installments），而单一余弦会被长文档里少数高频词主导。",
+   "dev": 84,
+   "kept": true,
+   "error": ""
+  },
+  {
+   "idea": "把查询中的数字词（如“300”“100”）降权，因为价格、尺寸等数字常出现在无关文章中，而降权后能让功能词主导匹配，可能改善“300 member site”等提问的定位。",
+   "dev": 84,
+   "kept": false,
+   "error": ""
+  },
+  {
+   "idea": "把查询中位于功能区域名（如“Wix Blog”“Wix Forum”“Wix Bookings”“Wix Stores”“Wix Music”“Wix Editor”）里的专用词降权，因为这些产品/功能名几乎出现在所有同域文档里、区分度低，会抬高错误产品的文章评分；降权后可让“members”“installments”“anchor”“index”等具体功能词主导匹配。",
+   "dev": 85,
+   "kept": true,
+   "error": ""
+  },
+  {
+   "idea": "在查询侧把未登录词的统一“__unknown__”维度改成按文档实际包含的原始未登录词逐词匹配（同一稀有词只给该文档加分），因为正确文章标题经常直接含有提问里的专有名词，而统一维度会无差别抬高所有文档。",
+   "dev": 85,
+   "kept": false,
+   "error": ""
+  }
+ ],
+ "chain": [
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        self.known = [set(text.split()) for text in known]\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        words = set(question.split())\n        scores = [len(words & other) for other in self.known]\n        return scores.index(max(scores))\n",
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\nimport math\nimport re\n\n_TOKEN_RE = re.compile(r\"[A-Za-z0-9']+\")\n\n\ndef _tokens(text):\n    return [token.lower() for token in _TOKEN_RE.findall(text)]\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        tokenized = [_tokens(text) for text in known]\n\n        document_count = len(tokenized)\n        document_frequency = {}\n        for tokens in tokenized:\n            for token in set(tokens):\n                document_frequency[token] = document_frequency.get(token, 0) + 1\n\n        self.idf = {\n            token: math.log((document_count + 1.0) / (frequency + 1.0)) + 1.0\n            for token, frequency in document_frequency.items()\n        }\n        self.vectors = [self._vector(tokens) for tokens in tokenized]\n        self.norms = [math.sqrt(sum(value * value for value in vector.values())) for vector in self.vectors]\n\n    def _vector(self, tokens):\n        frequencies = {}\n        for token in tokens:\n            frequencies[token] = frequencies.get(token, 0) + 1\n        vector = {\n            token: (1.0 + math.log(count)) * self.idf[token]\n            for token, count in frequencies.items()\n        }\n        return vector\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        query_vector = self._vector(_tokens(question))\n        query_norm = math.sqrt(sum(value * value for value in query_vector.values()))\n        if query_norm == 0.0:\n            return 0\n\n        best_index = 0\n        best_score = -1.0\n        for index, (vector, norm) in enumerate(zip(self.vectors, self.norms)):\n            if norm == 0.0:\n                score = 0.0\n            else:\n                dot_product = sum(\n                    value * vector.get(token, 0.0)\n                    for token, value in query_vector.items()\n                )\n                score = dot_product / (query_norm * norm)\n            if score > best_score:\n                best_score = score\n                best_index = index\n        return best_index\n",
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\nimport math\nimport re\n\n_TOKEN_RE = re.compile(r\"[A-Za-z0-9']+\")\n\n\ndef _tokens(text):\n    return [token.lower() for token in _TOKEN_RE.findall(text)]\n\n\ndef _split_title_body(text):\n    lines = text.splitlines()\n    if not lines:\n        return \"\", \"\"\n    return lines[0], \"\\n\".join(lines[1:])\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        split = [_split_title_body(text) for text in known]\n        title_tokenized = [_tokens(title) for title, _ in split]\n        body_tokenized = [_tokens(body) for _, body in split]\n        all_tokenized = [title_tokens + body_tokens for title_tokens, body_tokens in zip(title_tokenized, body_tokenized)]\n\n        document_count = len(all_tokenized)\n        document_frequency = {}\n        for tokens in all_tokenized:\n            for token in set(tokens):\n                document_frequency[token] = document_frequency.get(token, 0) + 1\n\n        self.idf = {\n            token: math.log((document_count + 1.0) / (frequency + 1.0)) + 1.0\n            for token, frequency in document_frequency.items()\n        }\n\n        self.title_vectors = [self._vector(tokens) for tokens in title_tokenized]\n        self.body_vectors = [self._vector(tokens) for tokens in body_tokenized]\n        self.title_norms = [\n            math.sqrt(sum(value * value for value in vector.values()))\n            for vector in self.title_vectors\n        ]\n        self.body_norms = [\n            math.sqrt(sum(value * value for value in vector.values()))\n            for vector in self.body_vectors\n        ]\n\n    def _vector(self, tokens):\n        frequencies = {}\n        for token in tokens:\n            frequencies[token] = frequencies.get(token, 0) + 1\n        vector = {\n            token: (1.0 + math.log(count)) * self.idf[token]\n            for token, count in frequencies.items()\n        }\n        return vector\n\n    @staticmethod\n    def _cosine(query_vector, query_norm, vector, norm):\n        if query_norm == 0.0 or norm == 0.0:\n            return 0.0\n        dot_product = sum(\n            value * vector.get(token, 0.0)\n            for token, value in query_vector.items()\n        )\n        return dot_product / (query_norm * norm)\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        query_vector = self._vector(_tokens(question))\n        query_norm = math.sqrt(sum(value * value for value in query_vector.values()))\n        if query_norm == 0.0:\n            return 0\n\n        best_index = 0\n        best_score = -1.0\n        for index in range(len(self.title_vectors)):\n            title_score = self._cosine(\n                query_vector, query_norm, self.title_vectors[index], self.title_norms[index]\n            )\n            body_score = self._cosine(\n                query_vector, query_norm, self.body_vectors[index], self.body_norms[index]\n            )\n            score = 0.6 * title_score + 0.4 * body_score\n            if score > best_score:\n                best_score = score\n                best_index = index\n        return best_index\n",
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\nimport math\nimport re\n\n_TOKEN_RE = re.compile(r\"[A-Za-z0-9']+\")\n\n\ndef _tokens(text):\n    return [token.lower() for token in _TOKEN_RE.findall(text)]\n\n\ndef _split_title_body(text):\n    lines = text.splitlines()\n    if not lines:\n        return \"\", \"\"\n    return lines[0], \"\\n\".join(lines[1:])\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        split = [_split_title_body(text) for text in known]\n        title_tokenized = [_tokens(title) for title, _ in split]\n        body_tokenized = [_tokens(body) for _, body in split]\n        all_tokenized = [\n            title_tokens + body_tokens\n            for title_tokens, body_tokens in zip(title_tokenized, body_tokenized)\n        ]\n\n        document_count = len(all_tokenized)\n        document_frequency = {}\n        for tokens in all_tokenized:\n            for token in set(tokens):\n                document_frequency[token] = document_frequency.get(token, 0) + 1\n\n        self.idf = {\n            token: math.log((document_count + 1.0) / (frequency + 1.0)) + 1.0\n            for token, frequency in document_frequency.items()\n        }\n\n        self.title_vectors = [self._vector(tokens) for tokens in title_tokenized]\n        self.body_vectors = [self._vector(tokens) for tokens in body_tokenized]\n        self.title_norms = [\n            math.sqrt(sum(value * value for value in vector.values()))\n            for vector in self.title_vectors\n        ]\n        self.body_norms = [\n            math.sqrt(sum(value * value for value in vector.values()))\n            for vector in self.body_vectors\n        ]\n\n    def _vector(self, tokens):\n        frequencies = {}\n        for token in tokens:\n            frequencies[token] = frequencies.get(token, 0) + 1\n        vector = {\n            token: (1.0 + math.log(count)) * self.idf[token]\n            for token, count in frequencies.items()\n        }\n        return vector\n\n    def _query_vector(self, tokens):\n        frequencies = {}\n        for token in tokens:\n            frequencies[token] = frequencies.get(token, 0) + 1\n        vector = {}\n        unknown_count = 0\n        max_idf = max(self.idf.values()) if self.idf else 1.0\n        for token, count in frequencies.items():\n            if token in self.idf:\n                vector[token] = (1.0 + math.log(count)) * self.idf[token]\n            else:\n                unknown_count += count\n        if unknown_count:\n            # 未登录词赋予较弱的固定权重，作为稀有专业词信号参与余弦。\n            vector[\"__unknown__\"] = math.log(1.0 + unknown_count) * max_idf * 0.35\n        return vector\n\n    def _cosine_with_unknown(self, query_vector, query_norm, vector, norm, query_unknown):\n        if query_norm == 0.0 or norm == 0.0:\n            return 0.0\n        dot_product = sum(\n            value * vector.get(token, 0.0)\n            for token, value in query_vector.items()\n            if token != \"__unknown__\"\n        )\n        # 让包含同类未登录词的文档获得有限匹配分。\n        if query_unknown:\n            dot_product += query_unknown * 0.15\n        return dot_product / (query_norm * norm)\n\n    @staticmethod\n    def _cosine(query_vector, query_norm, vector, norm):\n        if query_norm == 0.0 or norm == 0.0:\n            return 0.0\n        dot_product = sum(\n            value * vector.get(token, 0.0)\n            for token, value in query_vector.items()\n        )\n        return dot_product / (query_norm * norm)\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        tokens = _tokens(question)\n        query_vector = self._query_vector(tokens)\n        query_norm = math.sqrt(sum(value * value for value in query_vector.values()))\n        if query_norm == 0.0:\n            return 0\n        query_unknown = query_vector.get(\"__unknown__\", 0.0)\n\n        best_index = 0\n        best_score = -1.0\n        for index in range(len(self.title_vectors)):\n            title_score = self._cosine_with_unknown(\n                query_vector,\n                query_norm,\n                self.title_vectors[index],\n                self.title_norms[index],\n                query_unknown,\n            )\n            body_score = self._cosine_with_unknown(\n                query_vector,\n                query_norm,\n                self.body_vectors[index],\n                self.body_norms[index],\n                query_unknown,\n            )\n            score = 0.6 * title_score + 0.4 * body_score\n            if score > best_score:\n                best_score = score\n                best_index = index\n        return best_index\n",
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\nimport math\nimport re\n\n_TOKEN_RE = re.compile(r\"[A-Za-z0-9']+\")\n\n# 英语通用疑问/引导词：几乎出现在所有问题里，对定位帮助文章帮助很小。\n_STOP_WEIGHTS = {\n    \"a\": 0.25,\n    \"about\": 0.25,\n    \"an\": 0.25,\n    \"and\": 0.25,\n    \"are\": 0.25,\n    \"as\": 0.25,\n    \"at\": 0.25,\n    \"be\": 0.25,\n    \"by\": 0.25,\n    \"can\": 0.25,\n    \"do\": 0.25,\n    \"does\": 0.25,\n    \"for\": 0.25,\n    \"from\": 0.25,\n    \"have\": 0.25,\n    \"how\": 0.25,\n    \"i\": 0.25,\n    \"in\": 0.25,\n    \"is\": 0.25,\n    \"it\": 0.25,\n    \"me\": 0.25,\n    \"my\": 0.25,\n    \"of\": 0.25,\n    \"on\": 0.25,\n    \"or\": 0.25,\n    \"should\": 0.25,\n    \"the\": 0.25,\n    \"to\": 0.25,\n    \"using\": 0.25,\n    \"what\": 0.25,\n    \"when\": 0.25,\n    \"where\": 0.25,\n    \"which\": 0.25,\n    \"who\": 0.25,\n    \"why\": 0.25,\n    \"with\": 0.25,\n    \"you\": 0.25,\n    \"your\": 0.25,\n}\n\n\ndef _tokens(text):\n    return [token.lower() for token in _TOKEN_RE.findall(text)]\n\n\ndef _split_title_body(text):\n    lines = text.splitlines()\n    if not lines:\n        return \"\", \"\"\n    return lines[0], \"\\n\".join(lines[1:])\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        split = [_split_title_body(text) for text in known]\n        title_tokenized = [_tokens(title) for title, _ in split]\n        body_tokenized = [_tokens(body) for _, body in split]\n        all_tokenized = [\n            title_tokens + body_tokens\n            for title_tokens, body_tokens in zip(title_tokenized, body_tokenized)\n        ]\n\n        document_count = len(all_tokenized)\n        document_frequency = {}\n        for tokens in all_tokenized:\n            for token in set(tokens):\n                document_frequency[token] = document_frequency.get(token, 0) + 1\n\n        self.idf = {\n            token: math.log((document_count + 1.0) / (frequency + 1.0)) + 1.0\n            for token, frequency in document_frequency.items()\n        }\n\n        self.title_vectors = [self._vector(tokens) for tokens in title_tokenized]\n        self.body_vectors = [self._vector(tokens) for tokens in body_tokenized]\n        self.title_norms = [\n            math.sqrt(sum(value * value for value in vector.values()))\n            for vector in self.title_vectors\n        ]\n        self.body_norms = [\n            math.sqrt(sum(value * value for value in vector.values()))\n            for vector in self.body_vectors\n        ]\n\n    def _vector(self, tokens):\n        frequencies = {}\n        for token in tokens:\n            frequencies[token] = frequencies.get(token, 0) + 1\n        vector = {\n            token: (1.0 + math.log(count)) * self.idf[token]\n            for token, count in frequencies.items()\n        }\n        return vector\n\n    def _query_vector(self, tokens):\n        frequencies = {}\n        for token in tokens:\n            frequencies[token] = frequencies.get(token, 0) + 1\n        vector = {}\n        unknown_count = 0\n        max_idf = max(self.idf.values()) if self.idf else 1.0\n        for token, count in frequencies.items():\n            weight = _STOP_WEIGHTS.get(token, 1.0)\n            if token in self.idf:\n                vector[token] = (1.0 + math.log(count)) * self.idf[token] * weight\n            else:\n                unknown_count += count * weight\n        if unknown_count:\n            # 未登录词赋予较弱的固定权重，作为稀有专业词信号参与余弦。\n            vector[\"__unknown__\"] = math.log(1.0 + unknown_count) * max_idf * 0.35\n        return vector\n\n    def _cosine_with_unknown(self, query_vector, query_norm, vector, norm, query_unknown):\n        if query_norm == 0.0 or norm == 0.0:\n            return 0.0\n        dot_product = sum(\n            value * vector.get(token, 0.0)\n            for token, value in query_vector.items()\n            if token != \"__unknown__\"\n        )\n        # 让包含同类未登录词的文档获得有限匹配分。\n        if query_unknown:\n            dot_product += query_unknown * 0.15\n        return dot_product / (query_norm * norm)\n\n    @staticmethod\n    def _cosine(query_vector, query_norm, vector, norm):\n        if query_norm == 0.0 or norm == 0.0:\n            return 0.0\n        dot_product = sum(\n            value * vector.get(token, 0.0)\n            for token, value in query_vector.items()\n        )\n        return dot_product / (query_norm * norm)\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        tokens = _tokens(question)\n        query_vector = self._query_vector(tokens)\n        query_norm = math.sqrt(sum(value * value for value in query_vector.values()))\n        if query_norm == 0.0:\n            return 0\n        query_unknown = query_vector.get(\"__unknown__\", 0.0)\n\n        best_index = 0\n        best_score = -1.0\n        for index in range(len(self.title_vectors)):\n            title_score = self._cosine_with_unknown(\n                query_vector,\n                query_norm,\n                self.title_vectors[index],\n                self.title_norms[index],\n                query_unknown,\n            )\n            body_score = self._cosine_with_unknown(\n                query_vector,\n                query_norm,\n                self.body_vectors[index],\n                self.body_norms[index],\n                query_unknown,\n            )\n            score = 0.6 * title_score + 0.4 * body_score\n            if score > best_score:\n                best_score = score\n                best_index = index\n        return best_index\n",
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\nimport math\nimport re\n\n_TOKEN_RE = re.compile(r\"[A-Za-z0-9']+\")\n\n# 英语通用疑问/引导词：几乎出现在所有问题里，对定位帮助文章帮助很小。\n_STOP_WEIGHTS = {\n    \"a\": 0.25,\n    \"about\": 0.25,\n    \"an\": 0.25,\n    \"and\": 0.25,\n    \"are\": 0.25,\n    \"as\": 0.25,\n    \"at\": 0.25,\n    \"be\": 0.25,\n    \"by\": 0.25,\n    \"can\": 0.25,\n    \"do\": 0.25,\n    \"does\": 0.25,\n    \"for\": 0.25,\n    \"from\": 0.25,\n    \"have\": 0.25,\n    \"how\": 0.25,\n    \"i\": 0.25,\n    \"in\": 0.25,\n    \"is\": 0.25,\n    \"it\": 0.25,\n    \"me\": 0.25,\n    \"my\": 0.25,\n    \"of\": 0.25,\n    \"on\": 0.25,\n    \"or\": 0.25,\n    \"should\": 0.25,\n    \"the\": 0.25,\n    \"to\": 0.25,\n    \"using\": 0.25,\n    \"what\": 0.25,\n    \"when\": 0.25,\n    \"where\": 0.25,\n    \"which\": 0.25,\n    \"who\": 0.25,\n    \"why\": 0.25,\n    \"with\": 0.25,\n    \"you\": 0.25,\n    \"your\": 0.25,\n}\n\n\ndef _stem(token):\n    \"\"\"非常轻量的英语词干归一化，只处理常见屈折后缀。\"\"\"\n    if len(token) <= 3 or not token.isalpha():\n        return token\n    if token.endswith(\"ies\") and len(token) > 4:\n        return token[:-3] + \"y\"\n    if token.endswith(\"sses\"):\n        return token[:-2]\n    if token.endswith(\"s\") and not token.endswith(\"ss\") and len(token) > 3:\n        return token[:-1]\n    if token.endswith(\"ing\") and len(token) > 5:\n        return token[:-3]\n    if token.endswith(\"ed\") and len(token) > 4:\n        return token[:-2]\n    return token\n\n\ndef _tokens(text):\n    return [_stem(token.lower()) for token in _TOKEN_RE.findall(text)]\n\n\ndef _split_title_body(text):\n    lines = text.splitlines()\n    if not lines:\n        return \"\", \"\"\n    return lines[0], \"\\n\".join(lines[1:])\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        split = [_split_title_body(text) for text in known]\n        title_tokenized = [_tokens(title) for title, _ in split]\n        body_tokenized = [_tokens(body) for _, body in split]\n        all_tokenized = [\n            title_tokens + body_tokens\n            for title_tokens, body_tokens in zip(title_tokenized, body_tokenized)\n        ]\n\n        document_count = len(all_tokenized)\n        document_frequency = {}\n        for tokens in all_tokenized:\n            for token in set(tokens):\n                document_frequency[token] = document_frequency.get(token, 0) + 1\n\n        self.idf = {\n            token: math.log((document_count + 1.0) / (frequency + 1.0)) + 1.0\n            for token, frequency in document_frequency.items()\n        }\n\n        self.title_vectors = [self._vector(tokens) for tokens in title_tokenized]\n        self.body_vectors = [self._vector(tokens) for tokens in body_tokenized]\n        self.title_norms = [\n            math.sqrt(sum(value * value for value in vector.values()))\n            for vector in self.title_vectors\n        ]\n        self.body_norms = [\n            math.sqrt(sum(value * value for value in vector.values()))\n            for vector in self.body_vectors\n        ]\n\n    def _vector(self, tokens):\n        frequencies = {}\n        for token in tokens:\n            frequencies[token] = frequencies.get(token, 0) + 1\n        vector = {\n            token: (1.0 + math.log(count)) * self.idf[token]\n            for token, count in frequencies.items()\n        }\n        return vector\n\n    def _query_vector(self, tokens):\n        frequencies = {}\n        for token in tokens:\n            frequencies[token] = frequencies.get(token, 0) + 1\n        vector = {}\n        unknown_count = 0\n        max_idf = max(self.idf.values()) if self.idf else 1.0\n        for token, count in frequencies.items():\n            weight = _STOP_WEIGHTS.get(token, 1.0)\n            if token in self.idf:\n                vector[token] = (1.0 + math.log(count)) * self.idf[token] * weight\n            else:\n                unknown_count += count * weight\n        if unknown_count:\n            # 未登录词赋予较弱的固定权重，作为稀有专业词信号参与余弦。\n            vector[\"__unknown__\"] = math.log(1.0 + unknown_count) * max_idf * 0.35\n        return vector\n\n    def _cosine_with_unknown(self, query_vector, query_norm, vector, norm, query_unknown):\n        if query_norm == 0.0 or norm == 0.0:\n            return 0.0\n        dot_product = sum(\n            value * vector.get(token, 0.0)\n            for token, value in query_vector.items()\n            if token != \"__unknown__\"\n        )\n        # 让包含同类未登录词的文档获得有限匹配分。\n        if query_unknown:\n            dot_product += query_unknown * 0.15\n        return dot_product / (query_norm * norm)\n\n    @staticmethod\n    def _cosine(query_vector, query_norm, vector, norm):\n        if query_norm == 0.0 or norm == 0.0:\n            return 0.0\n        dot_product = sum(\n            value * vector.get(token, 0.0)\n            for token, value in query_vector.items()\n        )\n        return dot_product / (query_norm * norm)\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        tokens = _tokens(question)\n        query_vector = self._query_vector(tokens)\n        query_norm = math.sqrt(sum(value * value for value in query_vector.values()))\n        if query_norm == 0.0:\n            return 0\n        query_unknown = query_vector.get(\"__unknown__\", 0.0)\n\n        best_index = 0\n        best_score = -1.0\n        for index in range(len(self.title_vectors)):\n            title_score = self._cosine_with_unknown(\n                query_vector,\n                query_norm,\n                self.title_vectors[index],\n                self.title_norms[index],\n                query_unknown,\n            )\n            body_score = self._cosine_with_unknown(\n                query_vector,\n                query_norm,\n                self.body_vectors[index],\n                self.body_norms[index],\n                query_unknown,\n            )\n            score = 0.6 * title_score + 0.4 * body_score\n            if score > best_score:\n                best_score = score\n                best_index = index\n        return best_index\n",
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\nimport math\nimport re\n\n_TOKEN_RE = re.compile(r\"[A-Za-z0-9']+\")\n\n# 英语通用疑问/引导词：几乎出现在所有问题里，对定位帮助文章帮助很小。\n_STOP_WEIGHTS = {\n    \"a\": 0.25,\n    \"about\": 0.25,\n    \"an\": 0.25,\n    \"and\": 0.25,\n    \"are\": 0.25,\n    \"as\": 0.25,\n    \"at\": 0.25,\n    \"be\": 0.25,\n    \"by\": 0.25,\n    \"can\": 0.25,\n    \"do\": 0.25,\n    \"does\": 0.25,\n    \"for\": 0.25,\n    \"from\": 0.25,\n    \"have\": 0.25,\n    \"how\": 0.25,\n    \"i\": 0.25,\n    \"in\": 0.25,\n    \"is\": 0.25,\n    \"it\": 0.25,\n    \"me\": 0.25,\n    \"my\": 0.25,\n    \"of\": 0.25,\n    \"on\": 0.25,\n    \"or\": 0.25,\n    \"should\": 0.25,\n    \"the\": 0.25,\n    \"to\": 0.25,\n    \"using\": 0.25,\n    \"what\": 0.25,\n    \"when\": 0.25,\n    \"where\": 0.25,\n    \"which\": 0.25,\n    \"who\": 0.25,\n    \"why\": 0.25,\n    \"with\": 0.25,\n    \"you\": 0.25,\n    \"your\": 0.25,\n}\n\n\ndef _stem(token):\n    \"\"\"非常轻量的英语词干归一化，只处理常见屈折后缀。\"\"\"\n    if len(token) <= 3 or not token.isalpha():\n        return token\n    if token.endswith(\"ies\") and len(token) > 4:\n        return token[:-3] + \"y\"\n    if token.endswith(\"sses\"):\n        return token[:-2]\n    if token.endswith(\"s\") and not token.endswith(\"ss\") and len(token) > 3:\n        return token[:-1]\n    if token.endswith(\"ing\") and len(token) > 5:\n        return token[:-3]\n    if token.endswith(\"ed\") and len(token) > 4:\n        return token[:-2]\n    return token\n\n\ndef _tokens(text):\n    return [_stem(token.lower()) for token in _TOKEN_RE.findall(text)]\n\n\ndef _split_title_body(text):\n    lines = text.splitlines()\n    if not lines:\n        return \"\", \"\"\n    return lines[0], \"\\n\".join(lines[1:])\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        split = [_split_title_body(text) for text in known]\n        title_tokenized = [_tokens(title) for title, _ in split]\n        body_tokenized = [_tokens(body) for _, body in split]\n        all_tokenized = [\n            title_tokens + body_tokens\n            for title_tokens, body_tokens in zip(title_tokenized, body_tokenized)\n        ]\n\n        document_count = len(all_tokenized)\n        document_frequency = {}\n        for tokens in all_tokenized:\n            for token in set(tokens):\n                document_frequency[token] = document_frequency.get(token, 0) + 1\n\n        self.idf = {\n            token: math.log((document_count + 1.0) / (frequency + 1.0)) + 1.0\n            for token, frequency in document_frequency.items()\n        }\n\n        self.title_token_sets = [set(tokens) for tokens in title_tokenized]\n        self.body_token_sets = [set(tokens) for tokens in body_tokenized]\n        self.title_vectors = [self._vector(tokens) for tokens in title_tokenized]\n        self.body_vectors = [self._vector(tokens) for tokens in body_tokenized]\n        self.title_norms = [\n            math.sqrt(sum(value * value for value in vector.values()))\n            for vector in self.title_vectors\n        ]\n        self.body_norms = [\n            math.sqrt(sum(value * value for value in vector.values()))\n            for vector in self.body_vectors\n        ]\n\n    def _vector(self, tokens):\n        frequencies = {}\n        for token in tokens:\n            frequencies[token] = frequencies.get(token, 0) + 1\n        vector = {\n            token: (1.0 + math.log(count)) * self.idf[token]\n            for token, count in frequencies.items()\n        }\n        return vector\n\n    def _query_vector(self, tokens):\n        frequencies = {}\n        for token in tokens:\n            frequencies[token] = frequencies.get(token, 0) + 1\n        vector = {}\n        unknown_count = 0\n        max_idf = max(self.idf.values()) if self.idf else 1.0\n        for token, count in frequencies.items():\n            weight = _STOP_WEIGHTS.get(token, 1.0)\n            if token in self.idf:\n                vector[token] = (1.0 + math.log(count)) * self.idf[token] * weight\n            else:\n                unknown_count += count * weight\n        if unknown_count:\n            # 未登录词赋予较弱的固定权重，作为稀有专业词信号参与余弦。\n            vector[\"__unknown__\"] = math.log(1.0 + unknown_count) * max_idf * 0.35\n        return vector\n\n    def _cosine_with_unknown(self, query_vector, query_norm, vector, norm, query_unknown):\n        if query_norm == 0.0 or norm == 0.0:\n            return 0.0\n        dot_product = sum(\n            value * vector.get(token, 0.0)\n            for token, value in query_vector.items()\n            if token != \"__unknown__\"\n        )\n        # 让包含同类未登录词的文档获得有限匹配分。\n        if query_unknown:\n            dot_product += query_unknown * 0.15\n        return dot_product / (query_norm * norm)\n\n    @staticmethod\n    def _cosine(query_vector, query_norm, vector, norm):\n        if query_norm == 0.0 or norm == 0.0:\n            return 0.0\n        dot_product = sum(\n            value * vector.get(token, 0.0)\n            for token, value in query_vector.items()\n        )\n        return dot_product / (query_norm * norm)\n\n    def _coverage(self, query_tokens_weighted, token_set, title_set):\n        \"\"\"查询中已知词在文档中的加权覆盖率，标题命中给更高权重。\"\"\"\n        if not query_tokens_weighted:\n            return 0.0\n        total = 0.0\n        matched = 0.0\n        for token, weight in query_tokens_weighted:\n            total += weight\n            if token in title_set:\n                matched += weight * 1.5\n            elif token in token_set:\n                matched += weight\n        if total == 0.0:\n            return 0.0\n        return matched / total\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        tokens = _tokens(question)\n        query_vector = self._query_vector(tokens)\n        query_norm = math.sqrt(sum(value * value for value in query_vector.values()))\n        if query_norm == 0.0:\n            return 0\n        query_unknown = query_vector.get(\"__unknown__\", 0.0)\n\n        query_tokens_weighted = []\n        seen = set()\n        for token in tokens:\n            if token in seen or token == \"__unknown__\":\n                continue\n            seen.add(token)\n            weight = _STOP_WEIGHTS.get(token, 1.0)\n            if token in self.idf:\n                weight *= self.idf[token]\n            query_tokens_weighted.append((token, weight))\n\n        best_index = 0\n        best_score = -1.0\n        for index in range(len(self.title_vectors)):\n            title_score = self._cosine_with_unknown(\n                query_vector,\n                query_norm,\n                self.title_vectors[index],\n                self.title_norms[index],\n                query_unknown,\n            )\n            body_score = self._cosine_with_unknown(\n                query_vector,\n                query_norm,\n                self.body_vectors[index],\n                self.body_norms[index],\n                query_unknown,\n            )\n            cosine_score = 0.6 * title_score + 0.4 * body_score\n            title_set = self.title_token_sets[index]\n            body_set = self.body_token_sets[index]\n            cover_score = self._coverage(\n                query_tokens_weighted, body_set, title_set\n            )\n            score = cosine_score + 0.15 * cover_score\n            if score > best_score:\n                best_score = score\n                best_index = index\n        return best_index\n",
+  "\"\"\"从帮助文章里，找出能回答客户提问的那一篇。\"\"\"\n\nimport math\nimport re\n\n_TOKEN_RE = re.compile(r\"[A-Za-z0-9']+\")\n\n# 英语通用疑问/引导词：几乎出现在所有问题里，对定位帮助文章帮助很小。\n_STOP_WEIGHTS = {\n    \"a\": 0.25,\n    \"about\": 0.25,\n    \"an\": 0.25,\n    \"and\": 0.25,\n    \"are\": 0.25,\n    \"as\": 0.25,\n    \"at\": 0.25,\n    \"be\": 0.25,\n    \"by\": 0.25,\n    \"can\": 0.25,\n    \"do\": 0.25,\n    \"does\": 0.25,\n    \"for\": 0.25,\n    \"from\": 0.25,\n    \"have\": 0.25,\n    \"how\": 0.25,\n    \"i\": 0.25,\n    \"in\": 0.25,\n    \"is\": 0.25,\n    \"it\": 0.25,\n    \"me\": 0.25,\n    \"my\": 0.25,\n    \"of\": 0.25,\n    \"on\": 0.25,\n    \"or\": 0.25,\n    \"should\": 0.25,\n    \"the\": 0.25,\n    \"to\": 0.25,\n    \"using\": 0.25,\n    \"what\": 0.25,\n    \"when\": 0.25,\n    \"where\": 0.25,\n    \"which\": 0.25,\n    \"who\": 0.25,\n    \"why\": 0.25,\n    \"with\": 0.25,\n    \"you\": 0.25,\n    \"your\": 0.25,\n}\n\n# 产品/区域名：常出现在提问与大量文档标题中，区分度低，但与具体功能词\n# 共现时会抬高错误产品文章；降低其权重让具体功能词主导匹配。\n_PRODUCT_WORDS = {\n    \"wix\",\n    \"editor\",\n    \"blog\",\n    \"forum\",\n    \"bookings\",\n    \"store\",\n    \"stores\",\n    \"music\",\n    \"cms\",\n    \"audio\",\n    \"player\",\n    \"album\",\n    \"site\",\n    \"sites\",\n}\n\n\ndef _stem(token):\n    \"\"\"非常轻量的英语词干归一化，只处理常见屈折后缀。\"\"\"\n    if len(token) <= 3 or not token.isalpha():\n        return token\n    if token.endswith(\"ies\") and len(token) > 4:\n        return token[:-3] + \"y\"\n    if token.endswith(\"sses\"):\n        return token[:-2]\n    if token.endswith(\"s\") and not token.endswith(\"ss\") and len(token) > 3:\n        return token[:-1]\n    if token.endswith(\"ing\") and len(token) > 5:\n        return token[:-3]\n    if token.endswith(\"ed\") and len(token) > 4:\n        return token[:-2]\n    return token\n\n\ndef _tokens(text):\n    return [_stem(token.lower()) for token in _TOKEN_RE.findall(text)]\n\n\ndef _split_title_body(text):\n    lines = text.splitlines()\n    if not lines:\n        return \"\", \"\"\n    return lines[0], \"\\n\".join(lines[1:])\n\n\ndef _product_weight(token):\n    return 0.3 if token in _PRODUCT_WORDS else 1.0\n\n\nclass Search:\n    def __init__(self, known):\n        \"\"\"known 是一组英文帮助文章，第一行是标题。\"\"\"\n        split = [_split_title_body(text) for text in known]\n        title_tokenized = [_tokens(title) for title, _ in split]\n        body_tokenized = [_tokens(body) for _, body in split]\n        all_tokenized = [\n            title_tokens + body_tokens\n            for title_tokens, body_tokens in zip(title_tokenized, body_tokenized)\n        ]\n\n        document_count = len(all_tokenized)\n        document_frequency = {}\n        for tokens in all_tokenized:\n            for token in set(tokens):\n                document_frequency[token] = document_frequency.get(token, 0) + 1\n\n        self.idf = {\n            token: math.log((document_count + 1.0) / (frequency + 1.0)) + 1.0\n            for token, frequency in document_frequency.items()\n        }\n\n        self.title_token_sets = [set(tokens) for tokens in title_tokenized]\n        self.body_token_sets = [set(tokens) for tokens in body_tokenized]\n        self.title_vectors = [self._vector(tokens) for tokens in title_tokenized]\n        self.body_vectors = [self._vector(tokens) for tokens in body_tokenized]\n        self.title_norms = [\n            math.sqrt(sum(value * value for value in vector.values()))\n            for vector in self.title_vectors\n        ]\n        self.body_norms = [\n            math.sqrt(sum(value * value for value in vector.values()))\n            for vector in self.body_vectors\n        ]\n\n    def _vector(self, tokens):\n        frequencies = {}\n        for token in tokens:\n            frequencies[token] = frequencies.get(token, 0) + 1\n        vector = {\n            token: (1.0 + math.log(count)) * self.idf[token]\n            for token, count in frequencies.items()\n        }\n        return vector\n\n    def _query_vector(self, tokens):\n        frequencies = {}\n        for token in tokens:\n            frequencies[token] = frequencies.get(token, 0) + 1\n        vector = {}\n        unknown_count = 0\n        max_idf = max(self.idf.values()) if self.idf else 1.0\n        for token, count in frequencies.items():\n            weight = _STOP_WEIGHTS.get(token, 1.0) * _product_weight(token)\n            if token in self.idf:\n                vector[token] = (1.0 + math.log(count)) * self.idf[token] * weight\n            else:\n                unknown_count += count * weight\n        if unknown_count:\n            # 未登录词赋予较弱的固定权重，作为稀有专业词信号参与余弦。\n            vector[\"__unknown__\"] = math.log(1.0 + unknown_count) * max_idf * 0.35\n        return vector\n\n    def _cosine_with_unknown(self, query_vector, query_norm, vector, norm, query_unknown):\n        if query_norm == 0.0 or norm == 0.0:\n            return 0.0\n        dot_product = sum(\n            value * vector.get(token, 0.0)\n            for token, value in query_vector.items()\n            if token != \"__unknown__\"\n        )\n        # 让包含同类未登录词的文档获得有限匹配分。\n        if query_unknown:\n            dot_product += query_unknown * 0.15\n        return dot_product / (query_norm * norm)\n\n    @staticmethod\n    def _cosine(query_vector, query_norm, vector, norm):\n        if query_norm == 0.0 or norm == 0.0:\n            return 0.0\n        dot_product = sum(\n            value * vector.get(token, 0.0)\n            for token, value in query_vector.items()\n        )\n        return dot_product / (query_norm * norm)\n\n    def _coverage(self, query_tokens_weighted, token_set, title_set):\n        \"\"\"查询中已知词在文档中的加权覆盖率，标题命中给更高权重。\"\"\"\n        if not query_tokens_weighted:\n            return 0.0\n        total = 0.0\n        matched = 0.0\n        for token, weight in query_tokens_weighted:\n            total += weight\n            if token in title_set:\n                matched += weight * 1.5\n            elif token in token_set:\n                matched += weight\n        if total == 0.0:\n            return 0.0\n        return matched / total\n\n    def find(self, question):\n        \"\"\"返回最可能的那篇在 known 里的位置，从 0 数起。\"\"\"\n        tokens = _tokens(question)\n        query_vector = self._query_vector(tokens)\n        query_norm = math.sqrt(sum(value * value for value in query_vector.values()))\n        if query_norm == 0.0:\n            return 0\n        query_unknown = query_vector.get(\"__unknown__\", 0.0)\n\n        query_tokens_weighted = []\n        seen = set()\n        for token in tokens:\n            if token in seen or token == \"__unknown__\":\n                continue\n            seen.add(token)\n            weight = _STOP_WEIGHTS.get(token, 1.0) * _product_weight(token)\n            if token in self.idf:\n                weight *= self.idf[token]\n            query_tokens_weighted.append((token, weight))\n\n        best_index = 0\n        best_score = -1.0\n        for index in range(len(self.title_vectors)):\n            title_score = self._cosine_with_unknown(\n                query_vector,\n                query_norm,\n                self.title_vectors[index],\n                self.title_norms[index],\n                query_unknown,\n            )\n            body_score = self._cosine_with_unknown(\n                query_vector,\n                query_norm,\n                self.body_vectors[index],\n                self.body_norms[index],\n                query_unknown,\n            )\n            cosine_score = 0.6 * title_score + 0.4 * body_score\n            title_set = self.title_token_sets[index]\n            body_set = self.body_token_sets[index]\n            cover_score = self._coverage(\n                query_tokens_weighted, body_set, title_set\n            )\n            score = cosine_score + 0.15 * cover_score\n            if score > best_score:\n                best_score = score\n                best_index = index\n        return best_index\n"
+ ],
+ "report": {
+  "goal": "从帮助文章里，找出能回答客户提问的那一篇",
+  "metric": "正确率",
+  "versions": [
+   {
+    "commit": "06b5926ed90f",
+    "title": "改动之前",
+    "versus": null,
+    "found": {
+     "verdict": "",
+     "diff": 0.0,
+     "low": -1.0,
+     "high": 1.0,
+     "items": 0,
+     "changed": 0,
+     "error": ""
+    },
+    "right": 0.19714285714285715,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 0,
+    "slips": ""
+   },
+   {
+    "commit": "0709e4d",
+    "title": "将词袋集合改为 TF-IDF 余弦相似度，降低“How/Wix/can”等高频词权重并保留标题词频优势",
+    "versus": 0,
+    "found": {
+     "verdict": "真有用",
+     "diff": 0.49885057471264366,
+     "low": 0.3641946314960822,
+     "high": 0.6198098002091688,
+     "items": 435,
+     "changed": 263,
+     "error": ""
+    },
+    "right": 0.6959934318555008,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 53,
+    "slips": "有 10 道题出错，算没答对：KeyError: '8024'"
+   },
+   {
+    "commit": "2d96458",
+    "title": "把标题行单独作为字段与正文分别建 TF-IDF 余弦并做加权相加",
+    "versus": 1,
+    "found": {
+     "verdict": "看不出",
+     "diff": 0.0,
+     "low": -0.0940777297296558,
+     "high": 0.09976001057057196,
+     "items": 435,
+     "changed": 98,
+     "error": ""
+    },
+    "right": 0.6975849437918403,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 42,
+    "slips": "有 24 道题出错，算没答对：KeyError: '8024'"
+   },
+   {
+    "commit": "38535ad",
+    "title": "给查询中未在全体文档出现过的词增加固定低权重向量维度（未知词仍参与余弦）",
+    "versus": 2,
+    "found": {
+     "verdict": "真有用",
+     "diff": 0.014146772767462422,
+     "low": 0.000617367909777747,
+     "high": 0.03706838692766326,
+     "items": 1131,
+     "changed": 16,
+     "error": ""
+    },
+    "right": 0.7117317165593028,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 49,
+    "slips": ""
+   },
+   {
+    "commit": "59c52e0",
+    "title": "在查询词袋中把常见的疑问引导词（如how、can、my、in等）降权为0.25",
+    "versus": 3,
+    "found": {
+     "verdict": "看不出",
+     "diff": -0.007662835249042145,
+     "low": -0.032584043452817193,
+     "high": 0.013303235510584883,
+     "items": 783,
+     "changed": 12,
+     "error": ""
+    },
+    "right": 0.7105528188286809,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 45,
+    "slips": ""
+   },
+   {
+    "commit": "25f98e0",
+    "title": "将英文查询按常见屈折变化做简单词干归一化（统一去复数/过去式/现在分词后缀，如 members→member、taggi",
+    "versus": 4,
+    "found": {
+     "verdict": "真有用",
+     "diff": 0.05874840357598978,
+     "low": 0.0012576791296527359,
+     "high": 0.11707266681504083,
+     "items": 783,
+     "changed": 108,
+     "error": ""
+    },
+    "right": 0.7693012224046707,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 18,
+    "slips": ""
+   },
+   {
+    "commit": "534b453",
+    "title": "在余弦相似度上加入词项覆盖率（query 词在文档中命中的加权比例）作为小权重混合分",
+    "versus": 5,
+    "found": {
+     "verdict": "真有用",
+     "diff": 0.040229885057471264,
+     "low": 0.0010754974838751313,
+     "high": 0.09968714077644164,
+     "items": 522,
+     "changed": 27,
+     "error": ""
+    },
+    "right": 0.796759715380405,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 36,
+    "slips": ""
+   },
+   {
+    "commit": "b4b5472",
+    "title": "把查询中位于功能区域名（如“Wix Blog”“Wix Forum”“Wix Bookings”“Wix Stores”",
+    "versus": 6,
+    "found": {
+     "verdict": "看不出",
+     "diff": -0.007662835249042145,
+     "low": -0.04201312739600985,
+     "high": 0.022666203701904426,
+     "items": 522,
+     "changed": 10,
+     "error": ""
+    },
+    "right": 0.8214285714285715,
+    "price": 0.0,
+    "dearer": null,
+    "lines": 25,
+    "slips": ""
+   }
+  ],
+  "last": 7,
+  "whole": {
+   "verdict": "真有用",
+   "diff": 0.6242857142857143,
+   "low": 0.5835856621815791,
+   "high": 0.662002605345372,
+   "items": 1400,
+   "changed": 958,
+   "error": ""
+  },
+  "stop": {
+   "at": 6,
+   "most": 0.0236208540166067,
+   "gap": 0.0,
+   "risk": 0.10302883196491486,
+   "sure": false
+  },
+  "margin": 0.03,
+  "attempt": 1,
+  "questions": 1400,
+  "fewer": 25,
+  "dearer": null,
+  "spent": 0.0,
+  "notes": [],
+  "require": "",
+  "passed": null,
+  "history": "<!-- research-loop-history {\"asked\": [\"0008023d1936df37\", \"002fe85774d06360\", \"005f9baac48d4fa1\", \"006017ab95eff7e2\", \"0060acc18efedf01\", \"0096e68da41a5906\", \"00da23e3d6b51a1f\", \"00f7bb9f31e9ab63\", \"0132f8beb0ebbd38\", \"0149a1a065b6f201\", \"017b0c24ee32ebb0\", \"01a1602d8e81dfbb\", \"01bc099b705ff151\", \"01dc7ad3610e17af\", \"01fa126d9c6cc872\", \"01fe3445633af6c9\", \"0205caa2acbfe081\", \"025388cdedf7f55b\", \"0269d5cf93aa2772\", \"026d2849a730659f\", \"0275bcc40e770773\", \"02dd2235ed39e959\", \"02e8914e10b680a8\", \"0317732986fd5a6d\", \"031bb157523c5519\", \"035a9ddc6c101603\", \"03cef26cbf47fb3d\", \"03e398a19d02ddac\", \"04489672e2e814a9\", \"04aba9b9b86c1e8c\", \"04b1430e57123ebf\", \"04fad8fa17205b50\"], \"audits\": [[\"d0c8e1fdb882f537\", 1]]} -->",
+  "answers": [
+   {
+    "question": "整体真的变好了吗",
+    "answer": "真的变好了",
+    "detail": "正确率从 19.7% 到 82.1%，+62.4（+58.4 至 +66.2）"
+   },
+   {
+    "question": "哪几处真有用",
+    "answer": "7 个提交里 4 个真有用",
+    "detail": "3 个看不出"
+   },
+   {
+    "question": "停在哪一版就够了",
+    "answer": "第 6 个提交",
+    "detail": "能证明后面 1 个提交最多再好 2.4 个百分点，实际答下来没有更高。停在这里少 25 行代码"
+   }
+  ],
+  "take": "git switch -c picked 534b453"
+ },
+ "truth": [
+  "000101000001000000000110000000100010000000100000000100011000100000010000110110011101000000000001010100000000000100010000100000000000000101000000000000000000100100001100000000000000101001000000101000010010000000100110000000010000001001010000000010000000000000010001110000000001101000001001100010000000000000000110100001000100010000000010000010010001100011000000101000000110100000000000100000110000000000010000000100110000000010000000000000000100010100010000010010000100010001000000100000000000000010000010100000010100010000100110000110001100000000010001000000000001100000100000100000000000000101000100001000000100000000000010000000100010001110000000000001000001000010000000000000010000001100000001100000000100000000000010110010000000000010000010000000000010100000000001001010000000100001000100010000010000000000000001010000101010010000000010110000010100000000110000000100000000000100000000010011000011000100010011000101000000000110000001000000000000000100000000001101000000101000000001101100010101101000000100010000010000000000000001001101100100000001101001001000000000101010000000000010000000000000000110000100100000000010000000001110000001000100010000000000000100000010000100010000000000001100000001000000000000000010010001000000000000000100000000100000010010000000101100000001000000000010000001000000000100000000000001000011010001000000000100110100010000000000000000000010000010100011010000000000000001000000000000101001000000010001000000000000000000100000000001001000010000000001000001000000011010",
+  "010111110111111011100110101110111010111011100111011111111110001010111111010001111010011111010011101011111111111011111100010011100001011101111011100101111111111001010100001110001111111101111111111011101010011100101111111011111001110111111001000010011100000111111101111010110100010110011111101110011011111010111011100011010110011011111110000111111110100111010101111111100011101100110001111111111100111111011001111010111111111011100011100111010100110111111011011110001111010111111011101011001011011111011111110100110111110101111111001110011111100011011110110111111100101111111011111101100111010100100100110111111110101111011001111010101101010100011110001111111101111110100101111000111011111111010110110010010111110111111011111011110101010011011100011100110111110011101111010110111111010101111001111111110111011111100001101110101110111011110011101111110001011110001101100111111111110100011110110111110111111111010110100110011010101011011110011110000110111111101111011100101101111010101111111111111111100100110000111110111011100100111010101001111111001101010001011001110110111110101111101101111000100000101111111101111011101110101111111010011101111111011011101111100011110111000000111011011111110100001110101101100001111111010011010100011101111101000001111001001011000011111111011111111111000010111111101010111011100010101011110111000111100011110100111101110101011010101000100110101111111111110110011101110011011111110001111111111001011111110111111000010011101100111111000110111101101110100111110111110010",
+  "000111111111111111100111101110101001111011110111011111101111101100111101010011101010010011111000111111110110111111110000111001101101111111100011101100111111110101110101101111101111111101111110110001111010010111101010111011001011100111011001101000011100101111110101011100011000110111011101101110010011111110110111110111010100010111111100011101011111100111010011111111101011111001000000111011111110111011011111111111111110110011111111110111110110110011111011101111011111111111111011111011001101101111011111111110101111111100111100001111011101100001011110110011111101111111111111011101100101011110110101110101111110111111111001111011101001011110111100001110110101101111100111111010111011111111011011000011110101110110111011110110110111000010010100010100110111101011011110101111111001100110111000101101111111111111100010101100101100010111110101011011111000111101011101011111111111110011110111010111101010110111010111100110011011111011111110011110001110111101101111010100101111011111110011011111110100110101110101010111111011101000111011101110001111101111110011011101111100111100101111101101111001100110101111010111111111110111101111011100111111110111111011111111100110010111001010111000111011110111011111001111110001100010010111011001011101111011010011100110011110011011011011101111111111101111110111011010101010000111100011100110000111101011110111111111111111011110000010101010101111111111110111111101110111111100110001111010111001011111110110011010010001001101111011001100011110110010100111110011101111",
+  "000111111111111111100111101110101001111011110111011111101111101100111101010011101010010011111000111111110110111111110000111001101101111111100011101100111111110101110101101111101111111101111110110001111010010111101010111011001011100111011001101000011100101111110101011100011010110111011101111110010011111110110111110111010100010111111100011101011111100111010011111111101011111001000000111011111110111011011111111111111110110011111111110111110110110011111011101111011111111111111011111011001101101111011111111110101111111100111100001111011101100101011110110011111101111111111111011101100101011110110101111101111110111111111001111011101001011110111101001110110101101111100111111010111011111111011011000011110101110110111011110110110111000010010100010100110111101011011110101111111001100110111000101101111111111111100010101100101100010111110101011011111000111101011101011111111111110011110111010111101010110111010111100110011011111011111110011110011110111101101111010100101111011111110011011111110100110101111101010111111011101000111011101110001111111111110011011101111100111100101111101101111001100110101111010111111111110111101111011100111111110111111011111111100110010111001011111000111011110111011111001111110001100010010111011001011101111011011011100110011110011011011011101111111111111111110111011010101110000111100011100110000111101011110111111111111111011110010010101010101111111111110111111101110111111100110001111010111101011111110110011010010001001111111011001100011110110010100111110011101111",
+  "000111111111111111100111101110101001111011110111011111111111101100111111010011101010010011111000111111110110111011110000111111101101111111100111101110111111111101110101101111101111110101111110110001111010010111101010111011001011100111011001101000011100101111110111011100011010110111011001111110010011111110110111110111010100010111111100011101011111100111010011111111101011111001000000111011111110111011011111111111111110110011111111110111110110110011111011101111001111111111111011111011001101101111011111111110101111111100111100001111011001100101011110110011111101111111111111011101100101011110110101111101111110111111111001111011101001011110111101001110110101101111100111111010111011111111011011000011110111110110111011110110110111000010010100010100110111101011011110101111111001100110111000101101111111111111100010101100101100010111110101011011111000111111011101011110111111110011110111010111101010110111011111100110011011101011111110011110011110111101101111010100101111011111110011011111110100110101111101000111111011101000111011101110001111111111110011011101111100111100101111111101111000100110101111010111111111110111101111011100111111110111111011111111100110010111000011111000111011110111011111001111110001100011010111011001011101111011001011100111011110011011011011101111111111111111110111011010101101000111100011110110000111101011110111111111111111011110010010101010101111111111110111111101110111111100110001111010111101011111110110011010010001001111111011001100011110110110101111110011101111",
+  "010111111111111111100111111111101001111011010111011111111111101101111111110011111010010111110111101111111100111111111000111011101111111101101001101111111111111111110111101111101111110101111110110001111011010111101110111011011011110111011001111011011101101111111111111100110011010111111111111111011011111110110111110111011110110011111110110101011111100111010111111101101011111111001000111011111110111111111101111111111111111011011111100111111110111111111011011111011111110111111111111011011111111111011111011110111111111101111100001111011011111101011110110011111101111111111111111101100111110111111110111111111110100111111001111011111001011110111101001111110111101111100111111001111011111111011011011011110111110110010011110110110101010111010100101110100111100011011110100111111101110111111101101011111011011111100111111110101110011011111101101111111011111111011111111101111110110111111111110111111010111111011111111100111011101011111110011110011110111101111111110100111111011111100111111111110110111101111001111111111011101100111011111110001111111101110111011101111111111110101111000101110011111110101111010111111111110110111111111100111111110111111011111111110110110111011011111101011011110111011110101111110001110110011011011010011101111111111011110110011111010011111011011111111111110111111111111010101111100111100111100110000111101011110111111111111110111011111001101110101001111111111111111101110101111111110011111110111101011111111011111010110001011111111111001100111111110110110111110011101111",
+  "010111111111111111100111111111111001111011110111011111111111101101111111110011111010010111111111101111111110111111111001111011101111111111101001111111111111111111110111101111101111111101111110110001111011111111101110111011011011110111111001111011011101101111111111111100111011010111111111111110111011111110110111110111011110110011111110111101011111101111010111111101101011111111001000111011111110111111111111111111111111111011011111100111111110111111111011011111011111110111111111111011011111111111011111011110111111111101111101001111011111111101011110110011111101111111111111111101100111110111111110111111111111111111111001111011111011011110111101001111110111101111100111111001111011111111011011011011111111110110110011110110110101010011011100101110111111100011011110111111111111110111111101101011111011111111100111111110101110011011111101111111111011111111011111111111111110111111111111110111111010111111011111111111111011101011111110011110011110111101111111111100111111111111110111111111110110111101111011111111111011101100111111111111001111111111110111011101111111111111101111010101111011111110101111011111111111110111111111111110111111110111111011111111010110110111011011111101011011111111111111101111110001110111011111011011111101111111111011110110111111010011111011111111111111110111111111111011101111100111100111110110001111101111110111111111111111111111111001101110101111111111111111111111110111111111111011111111111101011111111011111011111011011111111111011100111111111110111111111011111111",
+  "010111111111111111100111111111111001111011110111011111111111101101111111110011111010010011111111101111111110111111111001111011101011111111101001111111111111111111110011101111101111111101111110110001111011111111101110111011011011110111111001111011011101101111111101111100111011010111111111111110111011111110110111110111011110110011111110111101011111101111010111111101101011111111001000111011111110111111111111111111111111111011011111100111111010111111111011111111011111110111111111111011011111111111011111011110111111111101111101001110011111111101011110110011111101111111111111111101100111110111111110111111111111110111111101111011111011011111111101001111010111101111100111111101111011111111011011011011111111110110110011110110110101010011011100101110110111100011011110111111111101110111111101101011111011011111100111111110111110011011111101111111111011111111011101111111111110111111111111110111111010111111011111111111111011101011111110011110011110111101111111111100111111111111110111111111110110111101111011111111111011101100111111111111001111111101110111011101111111111111101111000101111011111110101111010111111111110111111111111110111111110111111011111111000110110111011011111101011011111111011111101111110001110111011111011011011101111111111011110110111111010011111011111111111111111111111111111010101111100111100111110110001111101111110101111111111111111111111001101010101111111111111111111111110111111101111011111111111101011111111011111011110001011111011111001100111111110110110111111011111111"
+ ]
+}
