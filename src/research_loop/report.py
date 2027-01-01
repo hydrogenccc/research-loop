@@ -78,7 +78,7 @@ def headline(report):
     if report.stop.at < report.last:
         if not report.stop.at:
             return said + "，不建议合并"
-        said += f"，{'' if report.whole.verdict == BETTER else '要用的话'}停在第 {report.stop.at} 个提交就够了"
+        said += f"，{'' if report.whole.verdict == BETTER else '一定要用的话，'}停在第 {report.stop.at} 个提交就够了"
     return said
 
 

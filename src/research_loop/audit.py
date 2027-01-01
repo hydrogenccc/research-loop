@@ -136,7 +136,7 @@ class Exam:
     def foresee(self):
         """每一版都答完第一批以后，估一下全部答完最多还要花多少。算向量的不估：知识库只算一次。"""
         rows = [self.rows[at]["model"] for at in self.new if at[1] == 0 and "model" in self.rows[at]]
-        more, left = sum(used["paid"] - used["vectors"] for used in rows) * (self.plan.batches - 1), self.purse.most - self.purse.spent
+        more, left = sum(used["paid"] - used["vectors"] for used in rows) * (self.plan.batches - 1), max(self.purse.most - self.purse.spent, 0)
         if more > left:
             return (f"注意：题全部答完，最多还要花约 {money(more)}，离上限只剩 {money(left)}，可能做到一半就停。"
                     "停下以后，加 --budget 写一个更高的上限，再跑一次同样的命令，就会接着来")

@@ -264,6 +264,9 @@ class WindowTest(Served):
         self.assertEqual((report.spent, len(self.upstream.asked)), (6, 6))
         self.assertEqual([one.price for one in report.versions], [2000, 1000])
         self.assertEqual((report.versions[1].dearer, report.dearer), (.5, 1))
+        self.said.clear()
+        self.audit(budget=1)  # 都答过了，上限写得比花掉的还低也不碍事，更不该说“只剩 -5”
+        self.assertNotIn("上限", "".join(self.said))
 
     # ---------- 向量和重排 ----------
 

@@ -68,7 +68,7 @@ class TableTest(Served):
         self.assertEqual((self.verdicts(report), report.whole.verdict, report.stop.at), ([BETTER, UNSURE], BETTER, 1))
         self.assertRegex(as_text(report), "整体真的变好了吗：真的变好了。正确率从 \\d+.\\d% 到 \\d+.\\d%")
         self.assertIn("题目表里有 400 道题，分 16 批重考，大约能认出 9 个百分点以上的提升。", self.said)
-        self.assertIn("questions.csv 也在仓库里，写这些提交的 AI 可能见过答案", "".join(self.said))
+        self.assertIn("questions.csv 也在仓库里，请确认写这些提交的 AI 没见过它", "".join(self.said))
 
     @ISOLATED
     def test_code_cannot_see_the_answers(self):

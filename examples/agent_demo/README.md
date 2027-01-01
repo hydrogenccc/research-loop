@@ -8,6 +8,8 @@
 uv run --locked research-loop audit examples/agent_demo/plan.json origin/main..origin/agent-demo
 ```
 
+开头会提醒你确认 AI 没见过 `questions.csv`。这里可以放心：DeepSeek 改代码时没见过，放进仓库只是为了让你能照着跑。
+
 ## 跑出来是什么样
 
 整体真的变好了：正确率从 71.0% 到 81.6%，+10.6（+7.2 至 +14.5）。每道题的费用是原来的 1.2 倍。
@@ -16,7 +18,7 @@ uv run --locked research-loop audit examples/agent_demo/plan.json origin/main..o
 
 ## 里面有什么
 
-- `questions.csv`：500 道题，DeepSeek 改代码时都没见过。
+- `questions.csv`：500 道题，用来重考。
 - `examples.csv`：另外 385 条带答案的提问，智能体可以拿去当参考。
 - `plan.json`：允许改什么、问哪个模型、单价多少、最多花多少钱。
 

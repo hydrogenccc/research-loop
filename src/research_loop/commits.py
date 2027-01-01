@@ -107,7 +107,7 @@ def check_exam(plan, history):
         said.append(f"注意：出题或打分的程序里提到了 {some(data)}，这些提交改过它。它要是题目或答案，请先换回改动之前的。")
     table = [name for name in plan.sealed if not name.endswith(".py") and name in history.end]
     if table:
-        said.append(f"注意：{some(table)} 也在仓库里，写这些提交的 AI 可能见过答案。最好换一张它没见过的表。")
+        said.append(f"注意：{some(table)} 也在仓库里，请确认写这些提交的 AI 没见过它。见过的话，分数会偏高，要换一张它没见过的表。")
     return said
 
 
