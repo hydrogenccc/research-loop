@@ -2,6 +2,14 @@
 
 
 import math
+import re
+
+
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+
+def _tokenize(text):
+    return _TOKEN_RE.findall(text.lower())
 
 
 class Search:
@@ -10,7 +18,7 @@ class Search:
         self.history = []
         for text in history:
             counts = {}
-            for w in text.split():
+            for w in _tokenize(text):
                 counts[w] = counts.get(w, 0) + 1
             self.history.append(counts)
 
@@ -31,7 +39,7 @@ class Search:
     def find(self, question):
         """返回最像的那条在 history 里的位置，从 0 数起。"""
         q_counts = {}
-        for w in question.split():
+        for w in _tokenize(question):
             q_counts[w] = q_counts.get(w, 0) + 1
         idf = self._idf(q_counts)
         q_norm = math.sqrt(sum((c * idf.get(w, 0.0)) ** 2 for w, c in q_counts.items()))
