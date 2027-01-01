@@ -1,7 +1,7 @@
 """隔离环境里的 Python 一启动就会先运行这个文件：代码里写死的服务商地址，自动改走外面留的小窗口。
 
 真实项目常常直接写着 OpenAI(base_url="https://api.deepseek.com") 或 requests.post("https://…/search")。隔离环境不能联网，
-历史上的提交又改不了，不改道就没法重考。所以在四个常用的 HTTP 库发请求的地方改地址，各家的 SDK 底下用的也是它们。
+历史上的提交又改不了，不改道就没法重考。所以在常用的几个 HTTP 库发请求的地方改地址，各家的 SDK 底下用的也是它们。
 只改地址、带上口令；问哪个模型、问几次，由窗口检查。
 """
 
@@ -54,7 +54,7 @@ def requests(module):
     module.Session.send = send
 
 
-def httpx(module):
+def httpx(module):  # httpx2 是它的新版，各家 SDK 从 2026 年起陆续换了过去
     def change(request):
         if new := moved(str(request.url)):
             request.url = module.URL(new)
@@ -107,4 +107,4 @@ class Watch:
 
 
 if "OPENAI_BASE_URL" in os.environ:
-    sys.meta_path.insert(0, Watch({"urllib.request": urllib_request, "requests": requests, "httpx": httpx, "aiohttp": aiohttp}))
+    sys.meta_path.insert(0, Watch({"urllib.request": urllib_request, "requests": requests, "httpx": httpx, "httpx2": httpx, "aiohttp": aiohttp}))

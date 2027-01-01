@@ -101,16 +101,22 @@ class Upstream(BaseHTTPRequestHandler):
             count = sum(one["path"].partition("?")[0] == path for one in server.asked)
         time.sleep(server.slow)
         blank, status = isinstance(body, dict) and body.get("max_tokens") == 1, server.status  # 先思考的模型，还没开口就到了长度上限
+        calls, look = isinstance(body, dict) and body.get("tools"), json.dumps({"room": "客厅"}, ensure_ascii=False)  # 给了函数就要求调用它
         if path.endswith("/chat/completions"):
             said = {"content": "", "reasoning_content": "想"} if blank else {"content": str(count)}
-            reply = {"choices": [{"message": said, "finish_reason": "length" if blank else "stop"}],
+            if calls:
+                said = {"content": None, "tool_calls": [{"id": "c", "type": "function", "function": {"name": "look", "arguments": look}}]}
+            reply = {"choices": [{"index": 0, "message": {"role": "assistant"} | said, "finish_reason": "length" if blank else "tool_calls" if calls else "stop"}],
                      "usage": {"prompt_tokens": 10, "completion_tokens": 2, "prompt_cache_hit_tokens": 4}}
         elif path.endswith("/messages"):
-            reply = {"id": "msg", "type": "message", "role": "assistant", "content": [{"type": "text", "text": str(count)}], "stop_reason": "end_turn",
+            said = {"type": "tool_use", "id": "c", "name": "look", "input": json.loads(look)} if calls else {"type": "text", "text": str(count)}
+            reply = {"id": "msg", "type": "message", "role": "assistant", "content": [said], "stop_reason": "tool_use" if calls else "end_turn",
                      "usage": {"input_tokens": 6, "cache_read_input_tokens": 4, "output_tokens": 2}}
         elif path.endswith("/responses"):
-            reply = {"id": "resp", "object": "response", "status": "completed", "usage": {"input_tokens": 10, "input_tokens_details": {"cached_tokens": 4}, "output_tokens": 2},
-                     "output": [{"type": "message", "id": "m", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": str(count), "annotations": []}]}]}
+            said = ({"type": "function_call", "id": "f", "call_id": "c", "name": "look", "arguments": look, "status": "completed"} if calls else
+                    {"type": "message", "id": "m", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": str(count), "annotations": []}]})
+            reply = {"id": "resp", "object": "response", "status": "completed", "output": [said],
+                     "usage": {"input_tokens": 10, "input_tokens_details": {"cached_tokens": 4}, "output_tokens": 2, "total_tokens": 12}}
         elif path.endswith("/embeddings"):  # 一次最多收 3 段；向量的第一个数是文字的长度。故意倒着返回
             texts = body["input"]
             reply = {"data": [{"index": i, "embedding": [len(t), 0.5]} for i, t in enumerate(texts)][::-1], "usage": {"prompt_tokens": 100 * len(texts)}}

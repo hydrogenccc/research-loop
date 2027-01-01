@@ -15,6 +15,8 @@ jobs:
       - run: uv sync --locked
       - run: uv run --locked python -c "from research_loop import sandbox; assert sandbox.available()"
       - run: uv run --locked python -m unittest discover -s tests
+      # 各家的 SDK 用最新的版本测：它们换过一次底下的网络库，写死的地址就改不了道了
+      - run: uv run --locked --with openai --with anthropic --with requests --with aiohttp --with httpx python -m unittest discover -s tests -p test_sdk.py
       - run: uv run --locked python evaluation/choices.py
       - run: uv run --locked python evaluation/simulate.py
       # 用本仓库自己的 Action 检查 DeepSeek 写的提交，结果在这次运行的摘要里
