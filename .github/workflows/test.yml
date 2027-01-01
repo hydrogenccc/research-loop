@@ -8,31 +8,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # 复验提交要用到完整的历史和 audit-demo 分支
+          fetch-depth: 0  # 检查提交要用到完整的历史和 audit-demo 分支
       - uses: astral-sh/setup-uv@v6
       # Ubuntu 默认不让普通用户建隔离环境，打开后才能真的测到隔离
       - run: sudo apt-get install -y bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: uv sync --locked --extra mcp
+      - run: uv sync --locked
       - run: uv run --locked python -c "from research_loop import sandbox; assert sandbox.available()"
-      - run: uv run --locked --extra mcp python -m unittest discover -s tests
-      - run: uv run --locked python evaluation/run_eval.py
-      - run: uv run --locked python evaluation/stopping.py
-      - run: uv run --locked python evaluation/explore_sim.py
-      - run: uv run --locked python evaluation/item_sim.py
-      - run: uv run --locked python evaluation/outside.py table
-      # 用本仓库自己的 Action 复验 DeepSeek 写的提交，结果在这次运行的摘要里
+      - run: uv run --locked python -m unittest discover -s tests
+      - run: uv run --locked python evaluation/choices.py
+      - run: uv run --locked python evaluation/simulate.py
+      # 用本仓库自己的 Action 检查 DeepSeek 写的提交，结果在这次运行的摘要里
       - id: audit
         uses: ./
         with:
           plan: examples/audit_demo/plan.json
           range: HEAD..origin/audit-demo
+          require: better
           requirements: pyproject.toml
-      - run: grep "2 个真有用，3 个看不出" "${{ steps.audit.outputs.report }}"
-      # 摘要里的补丁要真的能用
-      - run: |
-          git worktree add -q --detach "$RUNNER_TEMP/lean" "$(git merge-base HEAD origin/audit-demo)"
-          git -C "$RUNNER_TEMP/lean/examples/audit_demo" apply < "${{ steps.audit.outputs.patch }}"
-          test -n "$(git -C "$RUNNER_TEMP/lean" diff --stat)"
+      - run: grep "整体真的变好了，停在第 2 个提交就够了" "${{ steps.audit.outputs.report }}"
       # 评测结果变了却没有更新文件时失败
       - run: git diff --exit-code evaluation
   # 说支持的都要测到：最旧和最新的 Python，还有 macOS。这里用 uv 装的 Python，上面用系统自带的，两种在隔离环境里的摆法不一样
@@ -56,6 +49,6 @@ jobs:
           python-version: ${{ matrix.python }}
       - if: runner.os == 'Linux'
         run: sudo apt-get install -y bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: uv sync --locked --extra mcp
+      - run: uv sync --locked
       - run: uv run --locked python -c "from research_loop import sandbox; assert sandbox.available()"
-      - run: uv run --locked --extra mcp python -m unittest discover -s tests
+      - run: uv run --locked python -m unittest discover -s tests

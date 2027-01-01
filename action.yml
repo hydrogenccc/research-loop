@@ -1,12 +1,15 @@
 name: research-loop
-description: 换没见过的题，逐个复验 PR 里的提交，标出哪些真的有用
+description: "换没见过的题，把 PR 里的每个提交重考一遍：整体真的变好了吗，哪几处真有用，停在哪一版就够了"
 inputs:
   plan:
-    description: 实验计划，比如 plan.json
+    description: 计划文件，比如 plan.json
     required: true
   range:
-    description: 要复验的提交，写成 起点..终点
+    description: 要检查的提交，写成 起点..终点
     required: true
+  require:
+    description: "合并的要求，没达到就失败。better 要证明整体变好；no-worse 要证明整体最多差 3 个百分点。不写就只出报告"
+    default: ""
   requirements:
     description: 你的代码用到的第三方库，写依赖文件，比如 requirements.txt 或 pyproject.toml。没用到就不写
     default: ""
@@ -15,11 +18,11 @@ inputs:
     default: ""
 outputs:
   report:
-    description: 复验结果的文本文件
+    description: 结果的文本文件
     value: ${{ steps.audit.outputs.report }}
-  patch:
-    description: 精简版的补丁文件。没有精简版时，这个文件不存在
-    value: ${{ steps.audit.outputs.patch }}
+  page:
+    description: 网页报告的下载地址
+    value: ${{ steps.page.outputs.artifact-url }}
 runs:
   using: composite
   steps:
@@ -27,36 +30,66 @@ runs:
     # Ubuntu 默认不让普通用户建隔离环境，要先打开
     - run: sudo apt-get install -y bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       shell: bash
+    # 同一个 PR 再推送时，考过的版本、问过模型的回答都接着用，只跑新加的
+    - uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/research-loop-records
+        key: research-loop-${{ inputs.plan }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: research-loop-${{ inputs.plan }}-
     - id: audit
       shell: bash
       env:
         PLAN: ${{ inputs.plan }}
         RANGE: ${{ inputs.range }}
+        REQUIRE: ${{ inputs.require }}
         REQUIREMENTS: ${{ inputs.requirements }}
+        GH_TOKEN: ${{ github.token }}
       run: |
-        place="$RUNNER_TEMP/research-loop" report="$RUNNER_TEMP/audit.txt" patch="$RUNNER_TEMP/lean.patch" table="$RUNNER_TEMP/audit.md" code=0
-        rm -f "$patch" "$table"
+        place="$RUNNER_TEMP/research-loop" out="$RUNNER_TEMP/research-loop-records" code=0
+        mkdir -p "$out"
+        rm -f "$out"/report.*
         # 从 fork 提的 PR，提交不在本仓库的分支上，要单独取来
         head="${RANGE##*..}"
         [ -z "$head" ] || git cat-file -e "$head^{commit}" 2>/dev/null || git fetch -q origin "$head"
+        # 这些题以前考过几次，记在机器人的评论里。每条都带着全部的历史，所以看最近的几百条就够
+        : > "$out/before.txt"
+        for page in 1 2 3 4 5; do
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments?sort=updated&direction=desc&per_page=100&page=$page" \
+            --jq '.[] | select(.user.login == "github-actions[bot]") | .body' >> "$out/before.txt" 2>/dev/null || break
+        done
         uv venv --clear "$place"
         uv pip install --python "$place" "$GITHUB_ACTION_PATH" ${REQUIREMENTS:+-r "$REQUIREMENTS"}
-        "$place/bin/research-loop" audit "$PLAN" "$RANGE" --patch "$patch" --summary "$table" 2>&1 | tee "$report" || code=$?
+        "$place/bin/research-loop" audit "$PLAN" "$RANGE" ${REQUIRE:+--require "$REQUIRE"} --db "$out/store.sqlite3" --before "$out/before.txt" \
+          --html "$out/report.html" --summary "$out/report.md" 2>&1 | tee "$out/report.txt" || code=$?
         # 没跑完就没有表格，把报错写出来
-        [ -s "$table" ] || { printf '没有跑完：\n\n~~~~~~\n'; cat "$report"; printf '~~~~~~\n'; } > "$table"
-        cat "$table" >> "$GITHUB_STEP_SUMMARY"
-        printf 'report=%s\npatch=%s\n' "$report" "$patch" >> "$GITHUB_OUTPUT"
+        [ -s "$out/report.md" ] || { printf '没有跑完：\n\n~~~~~~\n'; cat "$out/report.txt"; printf '~~~~~~\n'; } > "$out/report.md"
+        cat "$out/report.md" >> "$GITHUB_STEP_SUMMARY"
+        printf 'report=%s\nname=%s\n' "$out/report.txt" "$(echo "${PLAN%.json}" | tr -c 'A-Za-z0-9\n' -)" >> "$GITHUB_OUTPUT"
         exit $code
+    - if: ${{ !cancelled() && steps.audit.outputs.report }}
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/research-loop-records
+        key: research-loop-${{ inputs.plan }}-${{ github.run_id }}-${{ github.run_attempt }}
+    - id: page
+      if: ${{ !cancelled() && steps.audit.outputs.report }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: report-${{ steps.audit.outputs.name }}
+        path: ${{ runner.temp }}/research-loop-records/report.html
+        if-no-files-found: ignore
+        overwrite: true
     - if: ${{ !cancelled() && inputs.comment == 'true' && github.event_name == 'pull_request' }}
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
         PR: ${{ github.event.pull_request.number }}
+        PAGE: ${{ steps.page.outputs.artifact-url }}
         MARK: "<!-- research-loop ${{ inputs.plan }} -->"
       run: |
         # 同一份计划只留一条评论，再跑就更新它
         body="$RUNNER_TEMP/comment.md" place="repos/$GITHUB_REPOSITORY/issues"
-        { echo "$MARK"; cat "$RUNNER_TEMP/audit.md"; } > "$body"
+        { echo "$MARK"; cat "$RUNNER_TEMP/research-loop-records/report.md"; [ -z "$PAGE" ] || printf '\n[网页报告](%s)：逐个提交看改了什么，下载后打开。\n' "$PAGE"; } > "$body"
         old=$(gh api --paginate "$place/$PR/comments" | jq -r --arg mark "$MARK" '.[] | select(.user.type == "Bot" and (.body | startswith($mark))) | .id' | tail -1) &&
           if [ -n "$old" ]; then gh api -X PATCH "$place/comments/$old" -F body=@"$body"; else gh api "$place/$PR/comments" -F body=@"$body"; fi > /dev/null ||
           echo "::warning::结果没能评论在 PR 下面，见这次运行的摘要。工作流要有 pull-requests: write 权限；从 fork 提的 PR，GitHub 不给这个权限。"
